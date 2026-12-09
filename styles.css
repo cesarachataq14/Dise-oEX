@@ -1236,3 +1236,36 @@ table.compact-table tbody tr.row-highlight {
     width: 100%;
   }
 }
+
+.kpi-bar-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 130px;
+}
+
+.kpi-bar-track {
+  flex: 1;
+  height: 8px;
+  background: var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+  min-width: 64px;
+}
+
+.kpi-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.kpi-bar-fill.ok {
+  background: #16a34a;
+}
+
+.kpi-bar-fill.warn {
+  background: #d97706;
+}
+
+.kpi-bar-fill.danger {
+  background: #dc2626;
+}

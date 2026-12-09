@@ -43,7 +43,8 @@
       defaultView: "catalogos",
       nav: [
         { view: "catalogos", label: "Catálogos y parámetros" },
-        { view: "clientes_tecnicos", label: "Clientes y técnicos" }
+        { view: "clientes_tecnicos", label: "Clientes y técnicos" },
+        { view: "indicadores", label: "Dashboard de KPIs" }
       ]
     },
     operario: {
@@ -94,8 +95,8 @@
       subtitle: "Generación de lotes y turnos por ventana operativa, isla y técnico"
     },
     indicadores: {
-      title: "Indicadores",
-      subtitle: "Dashboard mensual de KPIs Batch por periodo"
+      title: "Dashboard de KPIs",
+      subtitle: "Indicadores mensuales calculados por el Batch (solo lectura gerencial)"
     }
   };
 
@@ -310,14 +311,26 @@
       } else if (Array.isArray(seed[tblName])) {
         var perIndex = {};
         for (var pi = 0; pi < savedState[tblName].length; pi++) {
-          perIndex[savedState[tblName][pi].periodo] = true;
+          perIndex[savedState[tblName][pi].periodo] = savedState[tblName][pi];
         }
         for (var sk = 0; sk < seed[tblName].length; sk++) {
           var kRec = seed[tblName][sk];
-          if (kRec && kRec.periodo && !perIndex[kRec.periodo]) {
-            savedState[tblName].push(clone(kRec));
-            perIndex[kRec.periodo] = true;
-            changed = true;
+          if (kRec && kRec.periodo) {
+            if (!perIndex[kRec.periodo]) {
+              savedState[tblName].push(clone(kRec));
+              perIndex[kRec.periodo] = savedState[tblName][savedState[tblName].length - 1];
+              changed = true;
+            } else {
+              var existingKpi = perIndex[kRec.periodo];
+              if (existingKpi.formula !== kRec.formula) { existingKpi.formula = kRec.formula; changed = true; }
+              if (existingKpi.rangos !== kRec.rangos) { existingKpi.rangos = kRec.rangos; changed = true; }
+              if (kRec.etiqueta_origen && existingKpi.etiqueta_origen !== kRec.etiqueta_origen) { existingKpi.etiqueta_origen = kRec.etiqueta_origen; changed = true; }
+              if (Array.isArray(existingKpi.filas) && existingKpi.filas.length === 0 && Array.isArray(kRec.filas) && kRec.filas.length > 0) {
+                existingKpi.filas = clone(kRec.filas);
+                existingKpi.control = clone(kRec.control);
+                changed = true;
+              }
+            }
           }
         }
       }
@@ -3045,6 +3058,13 @@
   // Indicadores Batch mensuales (solo lectura de históricos separados por periodo)
   // ============================================================================
 
+  function evaluateTimeCompliance(duracionRealSeg, duracionMinCatalogo) {
+    var realSeg = Number(duracionRealSeg || 0);
+    var estSeg = Number(duracionMinCatalogo || 0) * 60;
+    if (estSeg <= 0) return false;
+    return realSeg <= estSeg;
+  }
+
   function getAvailableKpiPeriods(draft) {
     var src = draft || state;
     var map = {};
@@ -3537,6 +3557,7 @@
     var panelMap = {
       catalogos: "catalogos-body",
       clientes_tecnicos: "clientes-tecnicos-body",
+      indicadores: "indicadores-body",
       venta: "venta-body",
       mis_servicios: "mis-servicios-body",
       consulta: "consulta-body",
@@ -3605,6 +3626,7 @@
 
     if (ui.activeView === "catalogos") renderCatalogos();
     else if (ui.activeView === "clientes_tecnicos") renderClientesTecnicos();
+    else if (ui.activeView === "indicadores") renderIndicadores();
     else if (ui.activeView === "venta") renderVenta();
     else if (ui.activeView === "mis_servicios") renderMisServicios();
     else if (ui.activeView === "consulta") renderConsulta();
@@ -5997,89 +6019,125 @@
     }
   }
 
-  // --- 6. Indicadores ---
+  // --- 6. Dashboard de KPIs (solo lectura mensual del Batch, exclusivo Gerente) ---
+  function renderKpiBarCell(pctVal, nivel) {
+    var pct = Math.max(0, Math.min(100, Number(pctVal || 0)));
+    var barCls = nivel === "Alto" ? "ok" : nivel === "Medio" ? "warn" : "danger";
+    return (
+      '<div class="kpi-bar-wrap">' +
+      '<div class="kpi-bar-track"><div class="kpi-bar-fill ' + barCls + '" style="width:' + pct.toFixed(0) + '%"></div></div>' +
+      '<span class="mono strong">' + esc(formatPct(pctVal)) + '</span>' +
+      '</div>'
+    );
+  }
+
   function renderIndicadores() {
     var body = document.getElementById("indicadores-body");
     if (!body) return;
     var ind = ui.indicadores;
     var periodosDisp = getAvailableKpiPeriods(state);
-    if (periodosDisp.length > 0 && periodosDisp.indexOf(ind.periodo) === -1) {
+    if (!ind.periodo && periodosDisp.length > 0) {
       ind.periodo = periodosDisp[0];
     }
     var kpi = getKpiData(ind.periodo);
 
     var tabHtml = "";
+    var origenChipHtml = "";
     if (ind.tab === "tiempo") {
       var tp = kpi.tiempo;
       if (!tp || !Array.isArray(tp.filas) || tp.filas.length === 0) {
         tabHtml =
-          '<div class="empty-state"><strong>Sin datos históricos para este periodo</strong>' +
-          '<div class="subtle" style="margin-top:6px">HIST_KPI_TIEMPO aún no cuenta con cifras ni rangos oficiales de PC4 confirmados para el periodo ' + esc(formatPeriodDisplay(ind.periodo)) + '.</div>' +
+          '<div class="empty-state" id="ind-sin-datos"><strong>Sin datos históricos para este periodo</strong>' +
+          '<div class="subtle" style="margin-top:6px">HIST_KPI_TIEMPO no registra resultados históricos para el periodo ' + esc(formatPeriodDisplay(ind.periodo)) + '.</div>' +
           '</div>';
       } else {
         var tpCtrl = tp.control || {};
+        origenChipHtml = tp.origen === "DEMO"
+          ? '<span class="badge badge-demo">' + esc(tp.etiqueta_origen || "Datos de demostración") + '</span>'
+          : '<span class="badge badge-pdf">Ref. PC4 / PDF</span>';
         tabHtml =
           '<div class="callout callout-info">' +
-          (tp.formula ? '<strong>Fórmula:</strong> <span class="mono">' + esc(tp.formula) + '</span> · ' : '') +
-          '<strong>Rangos:</strong> ' + esc(tp.rangos || "Por definir") +
+          '<div><strong>Fórmula:</strong> <span class="mono">' + esc(tp.formula) + '</span></div>' +
+          '<div style="margin-top:4px"><strong>Rangos propuestos (demo):</strong> ' + esc(tp.rangos || "Por definir") + '</div>' +
           '</div>' +
           '<div class="stat-grid">' +
-          '<div class="stat-box"><div class="stat-label">Cuadro de control</div><div class="stat-value mono">' + (tpCtrl.cerrados_totales !== undefined && tpCtrl.cerrados_totales !== null ? tpCtrl.cerrados_totales : 0) + ' = ' + (tpCtrl.dentro_duracion || 0) + ' + ' + (tpCtrl.fuera_duracion || 0) + '</div><div class="subtle">cerrados = dentro + fuera</div></div>' +
+          '<div class="stat-box"><div class="stat-label">Estadística de Control — Cerrados</div><div class="stat-value mono">' + (tpCtrl.cerrados_totales !== undefined && tpCtrl.cerrados_totales !== null ? tpCtrl.cerrados_totales : 0) + ' = ' + (tpCtrl.dentro_duracion || 0) + ' + ' + (tpCtrl.fuera_duracion || 0) + '</div><div class="subtle">cerrados = dentro del tiempo + fuera de tiempo</div></div>' +
           '</div>' +
-          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">duracion_min</th><th class="num">Dentro</th><th class="num">Fuera</th><th class="num">% Cumpl.</th><th>Nivel</th><th>Decisión gerencial</th></tr></thead><tbody>' +
+          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">duracion_min</th><th class="num">Dentro</th><th class="num">Fuera</th><th>Cumplimiento</th><th>Semáforo</th><th>Decisión gerencial</th></tr></thead><tbody>' +
           tp.filas.map(function (f) {
             var bCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : f.nivel === "Bajo" ? "badge-danger" : "badge-pending";
-            return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.duracion_min + ' min</td><td class="num">' + (f.dentro_tiempo !== null && f.dentro_tiempo !== undefined ? f.dentro_tiempo : "—") + '</td><td class="num">' + (f.fuera_tiempo !== null && f.fuera_tiempo !== undefined ? f.fuera_tiempo : "—") + '</td><td class="num strong">' + esc(formatPct(f.porcentaje)) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel || "—") + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
+            return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.duracion_min + ' min</td><td class="num">' + (f.dentro_tiempo !== null && f.dentro_tiempo !== undefined ? f.dentro_tiempo : "—") + '</td><td class="num">' + (f.fuera_tiempo !== null && f.fuera_tiempo !== undefined ? f.fuera_tiempo : "—") + '</td><td>' + renderKpiBarCell(f.porcentaje, f.nivel) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel || "—") + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
           }).join("") +
           '</tbody></table></div>';
       }
     } else if (ind.tab === "tecnico") {
       var tc = kpi.tecnico;
       if (!tc || !Array.isArray(tc.filas) || tc.filas.length === 0) {
-        tabHtml = '<div class="empty-state"><strong>Sin datos históricos para este periodo</strong></div>';
-      } else {
         tabHtml =
-          '<div class="callout callout-info"><strong>Fórmula:</strong> <span class="mono">' + esc(tc.formula) + '</span> · <strong>Rangos:</strong> ' + esc(tc.rangos) + '</div>' +
-          '<div class="stat-grid">' +
-          '<div class="stat-box"><div class="stat-label">Cuadro control lotes/descarga</div><div class="stat-value mono">' + tc.control.descargados + ' = ' + tc.control.excluidos + ' + ' + tc.control.rechazados + ' + ' + tc.control.procesados + '</div><div class="subtle">descargados = excl. + rech. + proc.</div></div>' +
-          '<div class="stat-box"><div class="stat-label">Cuadro control acciones</div><div class="stat-value mono">' + tc.control.acciones_totales + ' = ' + tc.control.realizadas + ' + ' + tc.control.fallidas + '</div><div class="subtle">acciones = realizadas + fallidas</div></div>' +
+          '<div class="empty-state" id="ind-sin-datos"><strong>Sin datos históricos para este periodo</strong>' +
+          '<div class="subtle" style="margin-top:6px">HIST_KPI_TECNICO no registra resultados históricos para el periodo ' + esc(formatPeriodDisplay(ind.periodo)) + '.</div>' +
+          '</div>';
+      } else {
+        origenChipHtml = tc.origen === "DEMO"
+          ? '<span class="badge badge-demo">Datos de demostración</span>'
+          : '<span class="badge badge-pdf">Ref. PC4 / PDF</span>';
+        tabHtml =
+          '<div class="callout callout-info">' +
+          '<div><strong>Fórmula:</strong> <span class="mono">' + esc(tc.formula) + '</span></div>' +
+          '<div style="margin-top:4px"><strong>Rangos:</strong> ' + esc(tc.rangos) + '</div>' +
           '</div>' +
-          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_tecnico</th><th>Técnico</th><th class="num">Realizadas</th><th class="num">Fallidas</th><th class="num">Efectividad</th><th>Nivel</th><th>Decisión gerencial</th></tr></thead><tbody>' +
+          '<div class="stat-grid">' +
+          '<div class="stat-box"><div class="stat-label">Estadística de Control — Descarga</div><div class="stat-value mono">' + tc.control.descargados + ' = ' + tc.control.excluidos + ' + ' + tc.control.rechazados + ' + ' + tc.control.procesados + '</div><div class="subtle">descargados = excluidos + rechazados + procesados</div></div>' +
+          '<div class="stat-box"><div class="stat-label">Estadística de Control — Acciones</div><div class="stat-value mono">' + tc.control.acciones_totales + ' = ' + tc.control.realizadas + ' + ' + tc.control.fallidas + '</div><div class="subtle">acciones = realizadas + fallidas</div></div>' +
+          '</div>' +
+          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_tecnico</th><th>Técnico</th><th class="num">Realizadas</th><th class="num">Fallidas</th><th>Efectividad</th><th>Semáforo</th><th>Decisión gerencial</th></tr></thead><tbody>' +
           tc.filas.map(function (f) {
             var tCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : "badge-danger";
-            return '<tr><td class="mono strong">' + esc(f.cod_tecnico) + '</td><td>' + esc(f.nom_tecnico) + '</td><td class="num">' + f.realizadas + '</td><td class="num">' + f.fallidas + '</td><td class="num strong">' + esc(formatPct(f.efectividad)) + '</td><td><span class="badge ' + tCls + '">' + esc(f.nivel) + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
+            return '<tr><td class="mono strong">' + esc(f.cod_tecnico) + '</td><td>' + esc(f.nom_tecnico) + '</td><td class="num">' + f.realizadas + '</td><td class="num">' + f.fallidas + '</td><td>' + renderKpiBarCell(f.efectividad, f.nivel) + '</td><td><span class="badge ' + tCls + '">' + esc(f.nivel) + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
           }).join("") +
           '</tbody></table></div>';
       }
     } else {
       var cp = kpi.capacidad;
       if (!cp || !Array.isArray(cp.filas) || cp.filas.length === 0) {
-        tabHtml = '<div class="empty-state"><strong>Sin datos históricos para este periodo</strong></div>';
-      } else {
         tabHtml =
-          '<div class="callout callout-info"><strong>Fórmula:</strong> <span class="mono">' + esc(cp.formula) + '</span> · <strong>Rangos:</strong> ' + esc(cp.rangos) + '</div>' +
-          '<div class="stat-grid">' +
-          '<div class="stat-box"><div class="stat-label">Cuadro control lotes</div><div class="stat-value mono">' + cp.control.lotes_totales + ' = ' + cp.control.lotes_excluidos + ' + ' + cp.control.lotes_rechazados + ' + ' + cp.control.lotes_procesados + '</div><div class="subtle">lotes = excl. + rech. + proc.</div></div>' +
-          '<div class="stat-box"><div class="stat-label">Cuadro control tickets</div><div class="stat-value mono">' + cp.control.programados_totales + ' = ' + cp.control.ejecutados_totales + ' + ' + cp.control.no_ejecutados_totales + '</div><div class="subtle">programados = ejecutados + no ejecutados</div></div>' +
+          '<div class="empty-state" id="ind-sin-datos"><strong>Sin datos históricos para este periodo</strong>' +
+          '<div class="subtle" style="margin-top:6px">HIST_KPI_CAPACIDAD no registra resultados históricos para el periodo ' + esc(formatPeriodDisplay(ind.periodo)) + '.</div>' +
+          '</div>';
+      } else {
+        origenChipHtml = cp.origen === "DEMO"
+          ? '<span class="badge badge-demo">Datos de demostración</span>'
+          : '<span class="badge badge-pdf">Ref. PC4 / PDF</span>';
+        tabHtml =
+          '<div class="callout callout-info">' +
+          '<div><strong>Fórmula:</strong> <span class="mono">' + esc(cp.formula) + '</span></div>' +
+          '<div style="margin-top:4px"><strong>Rangos:</strong> ' + esc(cp.rangos) + '</div>' +
           '</div>' +
-          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">Ejecutados</th><th class="num">Programados</th><th class="num">Aprovechamiento</th><th>Nivel</th><th>Decisión gerencial</th></tr></thead><tbody>' +
+          '<div class="stat-grid">' +
+          '<div class="stat-box"><div class="stat-label">Estadística de Control — Lotes</div><div class="stat-value mono">' + cp.control.lotes_totales + ' = ' + cp.control.lotes_excluidos + ' + ' + cp.control.lotes_rechazados + ' + ' + cp.control.lotes_procesados + '</div><div class="subtle">lotes = excluidos + rechazados + procesados</div></div>' +
+          '<div class="stat-box"><div class="stat-label">Estadística de Control — Tickets</div><div class="stat-value mono">' + cp.control.programados_totales + ' = ' + cp.control.ejecutados_totales + ' + ' + cp.control.no_ejecutados_totales + '</div><div class="subtle">programados = ejecutados + no ejecutados</div></div>' +
+          '</div>' +
+          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">Ejecutados</th><th class="num">Programados</th><th>Aprovechamiento</th><th>Semáforo</th><th>Decisión gerencial</th></tr></thead><tbody>' +
           cp.filas.map(function (f) {
             var bCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : "badge-danger";
-            return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.ejecutados + '</td><td class="num">' + f.programados + '</td><td class="num strong">' + esc(formatPct(f.aprovechamiento)) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel) + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
+            return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.ejecutados + '</td><td class="num">' + f.programados + '</td><td>' + renderKpiBarCell(f.aprovechamiento, f.nivel) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel) + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
           }).join("") +
           '</tbody></table></div>';
       }
     }
 
-    var periodoOptsHtml = periodosDisp.length > 0
-      ? periodosDisp.map(function (p) {
-        return '<option value="' + esc(p) + '"' + (ind.periodo === p ? " selected" : "") + '>' + esc(formatPeriodDisplay(p) + " (" + p + ")") + '</option>';
-      }).join("")
-      : '<option value="' + esc(ind.periodo) + '">' + esc(formatPeriodDisplay(ind.periodo) + " (" + ind.periodo + ")") + '</option>';
+    var periodoOptionsList = periodosDisp.slice();
+    if (ind.periodo && periodoOptionsList.indexOf(ind.periodo) === -1) {
+      periodoOptionsList.unshift(ind.periodo);
+    }
+    var periodoOptsHtml = periodoOptionsList.map(function (p) {
+      return '<option value="' + esc(p) + '"' + (ind.periodo === p ? " selected" : "") + '>' + esc(formatPeriodDisplay(p) + " (" + p + ")") + '</option>';
+    }).join("");
 
     body.innerHTML =
       '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Dashboard de KPIs mensuales</h3>' +
+      '<div class="card-header">' +
+      '<div class="btn-row"><h3 class="card-title">Dashboard de KPIs mensuales</h3>' + origenChipHtml + '</div>' +
       '<div class="btn-row">' +
       '<label class="subtle" for="ind-periodo">Periodo</label>' +
       '<select id="ind-periodo" class="mono">' + periodoOptsHtml + '</select>' +
@@ -6231,6 +6289,7 @@
     getClientPaymentReceipts: getClientPaymentReceipts,
     getPaymentReceipt: getPaymentReceipt,
     getTechnicianHistory: getTechnicianHistory,
+    evaluateTimeCompliance: evaluateTimeCompliance,
     getAvailableKpiPeriods: getAvailableKpiPeriods,
     getKpiData: getKpiData,
     evaluateSensorRule: evaluateSensorRule

@@ -2077,15 +2077,59 @@
     ],
 
     // Tablas históricas mensuales de KPIs Batch separadas por periodo (solo lectura gerencial)
-    // HIST_KPI_TIEMPO permanece sin registros mientras no estén confirmadas las cifras oficiales de PC4.
-    HIST_KPI_TIEMPO: [],
+    HIST_KPI_TIEMPO: [
+      {
+        periodo: "202610",
+        origen: "DEMO",
+        etiqueta_origen: "Datos de demostración",
+        formula: "Cerrados dentro de tiempo (duracion_real_seg <= duracion_min × 60) ÷ cerrados totales × 100",
+        rangos: "Propuestos (demo): >= 90 % mantener la planificación | 60 % a < 90 % revisar los retrasos | < 60 % revisar la duración estimada y los recursos asignados",
+        control: {
+          cerrados_totales: 6,
+          dentro_duracion: 4,
+          fuera_duracion: 2
+        },
+        filas: [
+          {
+            cod_serv: "SRV001",
+            desc_serv: "Cambio de pantalla",
+            duracion_min: 60,
+            dentro_tiempo: 2,
+            fuera_tiempo: 1,
+            porcentaje: 66.67,
+            nivel: "Medio",
+            decision: "Revisar los retrasos."
+          },
+          {
+            cod_serv: "SRV002",
+            desc_serv: "Cambio de batería",
+            duracion_min: 90,
+            dentro_tiempo: 1,
+            fuera_tiempo: 1,
+            porcentaje: 50.00,
+            nivel: "Bajo",
+            decision: "Revisar la duración estimada y los recursos asignados."
+          },
+          {
+            cod_serv: "SRV003",
+            desc_serv: "Diagnóstico integral y calibración",
+            duracion_min: 45,
+            dentro_tiempo: 1,
+            fuera_tiempo: 0,
+            porcentaje: 100.00,
+            nivel: "Alto",
+            decision: "Mantener la planificación."
+          }
+        ]
+      }
+    ],
 
     HIST_KPI_TECNICO: [
       {
         periodo: "202610",
         origen: "PDF",
-        formula: "Acciones realizadas / (realizadas + fallidas) * 100",
-        rangos: "Alto: >= 95 % | Medio: >= 85 % y < 95 % | Bajo: < 85 %",
+        formula: "Realizadas ÷ (realizadas + fallidas) × 100 (excluye acciones pendientes)",
+        rangos: "95 % a 100 %: mantener desempeño | 85 % a < 95 %: seguimiento | < 85 %: capacitación y mejora técnica",
         control: {
           descargados: 8,
           excluidos: 2,
@@ -2103,7 +2147,7 @@
             fallidas: 3,
             efectividad: 86.36,
             nivel: "Medio",
-            decision: "Seguimiento de fallas y capacitación focalizada en E01."
+            decision: "Seguimiento: monitorear fallas y control técnico en E01."
           },
           {
             cod_tecnico: "100002",
@@ -2112,7 +2156,7 @@
             fallidas: 1,
             efectividad: 95.45,
             nivel: "Alto",
-            decision: "Mantener estándar operativo en E02."
+            decision: "Mantener desempeño y estándar operativo en E02."
           }
         ]
       }
@@ -2122,8 +2166,8 @@
       {
         periodo: "202610",
         origen: "PDF",
-        formula: "Ejecutados / programados * 100",
-        rangos: "Alto: >= 85 % | Medio: >= 60 % y < 85 % | Bajo: < 60 %",
+        formula: "Ejecutados ÷ programados × 100",
+        rangos: "85 % a 100 %: Alto (mantener programación) | 60 % a < 85 %: Medio (ajustar asignación y ventanas) | < 60 %: Bajo (revisar demanda, reprogramación y balanceo)",
         control: {
           lotes_totales: 6,
           lotes_excluidos: 1,
@@ -2159,7 +2203,7 @@
             programados: 1,
             aprovechamiento: 100.00,
             nivel: "Alto",
-            decision: "Capacidad aprovechada según lo programado."
+            decision: "Mantener la programación actual; capacidad aprovechada al 100 %."
           }
         ]
       }
