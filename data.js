@@ -97,6 +97,149 @@
     return rows;
   }
 
+  function round2(val) {
+    return Math.round(Number(val || 0) * 100) / 100;
+  }
+
+  function buildKpiTiempoRecord(cfg) {
+    var filas = (cfg.filasBase || []).map(function (item) {
+      var dentro = Number(item.dentro_tiempo || 0);
+      var fuera = Number(item.fuera_tiempo || 0);
+      var cerrados = dentro + fuera;
+      var pct = cerrados > 0 ? round2((dentro * 100) / cerrados) : 0;
+      var nivel = pct >= 90 ? "Alto" : pct >= 60 ? "Medio" : "Bajo";
+      var decision = item.decision || (
+        nivel === "Alto"
+          ? "Mantener la planificación."
+          : nivel === "Medio"
+            ? "Revisar los retrasos."
+            : "Revisar la duración estimada y los recursos asignados."
+      );
+      return {
+        cod_serv: item.cod_serv,
+        desc_serv: item.desc_serv,
+        duracion_min: Number(item.duracion_min || 0),
+        dentro_tiempo: dentro,
+        fuera_tiempo: fuera,
+        porcentaje: pct,
+        nivel: nivel,
+        decision: decision
+      };
+    });
+    var dentroSum = filas.reduce(function (acc, f) { return acc + f.dentro_tiempo; }, 0);
+    var fueraSum = filas.reduce(function (acc, f) { return acc + f.fuera_tiempo; }, 0);
+    return {
+      periodo: cfg.periodo,
+      origen: cfg.origen || "DEMO",
+      etiqueta_origen: cfg.etiqueta_origen || "Datos de demostración",
+      formula: cfg.formula || "Cerrados dentro de tiempo (duracion_real_seg <= duracion_min × 60) ÷ cerrados totales × 100",
+      rangos: cfg.rangos || "Propuestos (demo): >= 90 % mantener la planificación | 60 % a < 90 % revisar los retrasos | < 60 % revisar la duración estimada y los recursos asignados",
+      control: {
+        cerrados_totales: dentroSum + fueraSum,
+        dentro_duracion: dentroSum,
+        fuera_duracion: fueraSum
+      },
+      filas: filas
+    };
+  }
+
+  function buildKpiTecnicoRecord(cfg) {
+    var filas = (cfg.filasBase || []).map(function (item) {
+      var realiz = Number(item.realizadas || 0);
+      var fall = Number(item.fallidas || 0);
+      var tot = realiz + fall;
+      var pct = tot > 0 ? round2((realiz * 100) / tot) : 0;
+      var nivel = pct >= 95 ? "Alto" : pct >= 85 ? "Medio" : "Bajo";
+      var decision = item.decision || (
+        nivel === "Alto"
+          ? "Mantener desempeño y estándar operativo."
+          : nivel === "Medio"
+            ? "Seguimiento: monitorear fallas y control técnico."
+            : "Capacitación y mejora técnica en procedimientos críticos."
+      );
+      return {
+        cod_tecnico: item.cod_tecnico,
+        nom_tecnico: item.nom_tecnico,
+        realizadas: realiz,
+        fallidas: fall,
+        efectividad: pct,
+        nivel: nivel,
+        decision: decision
+      };
+    });
+    var realizSum = filas.reduce(function (acc, f) { return acc + f.realizadas; }, 0);
+    var fallSum = filas.reduce(function (acc, f) { return acc + f.fallidas; }, 0);
+    var dCtrl = cfg.controlDescarga || {};
+    var excl = Number(dCtrl.excluidos || 0);
+    var rech = Number(dCtrl.rechazados || 0);
+    var proc = Number(dCtrl.procesados || 0);
+    return {
+      periodo: cfg.periodo,
+      origen: cfg.origen || "DEMO",
+      etiqueta_origen: cfg.etiqueta_origen || "Datos de demostración",
+      formula: cfg.formula || "Realizadas ÷ (realizadas + fallidas) × 100 (excluye acciones pendientes)",
+      rangos: cfg.rangos || "95 % a 100 %: mantener desempeño | 85 % a < 95 %: seguimiento | < 85 %: capacitación y mejora técnica",
+      control: {
+        descargados: excl + rech + proc,
+        excluidos: excl,
+        rechazados: rech,
+        procesados: proc,
+        acciones_totales: realizSum + fallSum,
+        realizadas: realizSum,
+        fallidas: fallSum
+      },
+      filas: filas
+    };
+  }
+
+  function buildKpiCapacidadRecord(cfg) {
+    var filas = (cfg.filasBase || []).map(function (item) {
+      var ejec = Number(item.ejecutados || 0);
+      var prog = Number(item.programados || 0);
+      var pct = prog > 0 ? round2((ejec * 100) / prog) : 0;
+      var nivel = pct >= 85 ? "Alto" : pct >= 60 ? "Medio" : "Bajo";
+      var decision = item.decision || (
+        nivel === "Alto"
+          ? "Mantener la programación actual; capacidad bien aprovechada."
+          : nivel === "Medio"
+            ? "Ajustar asignación y ventanas de programación."
+            : "Revisar demanda, reprogramación y balanceo de islas."
+      );
+      return {
+        cod_serv: item.cod_serv,
+        desc_serv: item.desc_serv,
+        ejecutados: ejec,
+        programados: prog,
+        aprovechamiento: pct,
+        nivel: nivel,
+        decision: decision
+      };
+    });
+    var progSum = filas.reduce(function (acc, f) { return acc + f.programados; }, 0);
+    var ejecSum = filas.reduce(function (acc, f) { return acc + f.ejecutados; }, 0);
+    var lCtrl = cfg.controlLotes || {};
+    var excl = Number(lCtrl.lotes_excluidos || 0);
+    var rech = Number(lCtrl.lotes_rechazados || 0);
+    var proc = Number(lCtrl.lotes_procesados || 0);
+    return {
+      periodo: cfg.periodo,
+      origen: cfg.origen || "DEMO",
+      etiqueta_origen: cfg.etiqueta_origen || "Datos de demostración",
+      formula: cfg.formula || "Ejecutados ÷ programados × 100",
+      rangos: cfg.rangos || "85 % a 100 %: Alto (mantener programación) | 60 % a < 85 %: Medio (ajustar asignación y ventanas) | < 60 %: Bajo (revisar demanda, reprogramación y balanceo)",
+      control: {
+        lotes_totales: excl + rech + proc,
+        lotes_excluidos: excl,
+        lotes_rechazados: rech,
+        lotes_procesados: proc,
+        programados_totales: progSum,
+        ejecutados_totales: ejecSum,
+        no_ejecutados_totales: Math.max(0, progSum - ejecSum)
+      },
+      filas: filas
+    };
+  }
+
   var DEMO_SEED = {
     // Catálogo de familias de equipos (Tablas (1) (1).pdf + familias ampliadas para repuestos)
     CATALOGO_FAMILIAS: [
@@ -2078,6 +2221,20 @@
 
     // Tablas históricas mensuales de KPIs Batch separadas por periodo (solo lectura gerencial)
     HIST_KPI_TIEMPO: [
+      buildKpiTiempoRecord({
+        periodo: "202611",
+        origen: "DEMO",
+        etiqueta_origen: "Datos de demostración",
+        filasBase: [
+          { cod_serv: "SRV001", desc_serv: "Cambio de pantalla", duracion_min: 60, dentro_tiempo: 7, fuera_tiempo: 2 },
+          { cod_serv: "SRV002", desc_serv: "Cambio de batería", duracion_min: 90, dentro_tiempo: 2, fuera_tiempo: 3, decision: "Revisar la duración estimada y balanceo multi-isla (ISL1 → ISL3)." },
+          { cod_serv: "SRVL01", desc_serv: "Mantenimiento térmico completo", duracion_min: 60, dentro_tiempo: 5, fuera_tiempo: 1 },
+          { cod_serv: "SRV003", desc_serv: "Diagnóstico integral y calibración", duracion_min: 45, dentro_tiempo: 5, fuera_tiempo: 0 },
+          { cod_serv: "SRVL03", desc_serv: "Cambio de teclado retroiluminado", duracion_min: 50, dentro_tiempo: 3, fuera_tiempo: 1 },
+          { cod_serv: "SRVI01", desc_serv: "Limpieza y ajuste mecánico", duracion_min: 90, dentro_tiempo: 1, fuera_tiempo: 1, decision: "Revisar duración estándar y disponibilidad de rodillos." },
+          { cod_serv: "SRVT01", desc_serv: "Cambio de puerto de carga USB-C", duracion_min: 40, dentro_tiempo: 2, fuera_tiempo: 0 }
+        ]
+      }),
       {
         periodo: "202610",
         origen: "DEMO",
@@ -2125,6 +2282,18 @@
     ],
 
     HIST_KPI_TECNICO: [
+      buildKpiTecnicoRecord({
+        periodo: "202611",
+        origen: "DEMO",
+        etiqueta_origen: "Datos de demostración",
+        controlDescarga: { excluidos: 5, rechazados: 0, procesados: 33 },
+        filasBase: [
+          { cod_tecnico: "100001", nom_tecnico: "Carlos Mendoza (Técnico Sénior E01)", realizadas: 28, fallidas: 3, decision: "Seguimiento: monitorear desvíos en etapas críticas de E01." },
+          { cod_tecnico: "100002", nom_tecnico: "Elena Rojas (Técnico Sénior E02)", realizadas: 30, fallidas: 1, decision: "Mantener desempeño y estándar operativo en E02." },
+          { cod_tecnico: "100003", nom_tecnico: "Diego Vargas (Técnico Júnior E01)", realizadas: 18, fallidas: 4, decision: "Capacitación y mejora técnica en procedimientos de E01." },
+          { cod_tecnico: "100004", nom_tecnico: "Sofía Castro (Técnico Júnior E02)", realizadas: 19, fallidas: 2, decision: "Seguimiento: reforzar verificación preventiva en E02." }
+        ]
+      }),
       {
         periodo: "202610",
         origen: "PDF",
@@ -2163,6 +2332,21 @@
     ],
 
     HIST_KPI_CAPACIDAD: [
+      buildKpiCapacidadRecord({
+        periodo: "202611",
+        origen: "DEMO",
+        etiqueta_origen: "Datos de demostración",
+        controlLotes: { lotes_excluidos: 2, lotes_rechazados: 0, lotes_procesados: 14 },
+        filasBase: [
+          { cod_serv: "SRV001", desc_serv: "Cambio de pantalla", programados: 10, ejecutados: 9 },
+          { cod_serv: "SRV002", desc_serv: "Cambio de batería", programados: 8, ejecutados: 5, decision: "Revisar demanda, ventanas horarias y balanceo multi-isla." },
+          { cod_serv: "SRVL01", desc_serv: "Mantenimiento térmico completo", programados: 7, ejecutados: 6 },
+          { cod_serv: "SRV003", desc_serv: "Diagnóstico integral y calibración", programados: 5, ejecutados: 5 },
+          { cod_serv: "SRVL03", desc_serv: "Cambio de teclado retroiluminado", programados: 6, ejecutados: 4 },
+          { cod_serv: "SRVI01", desc_serv: "Limpieza y ajuste mecánico", programados: 4, ejecutados: 2, decision: "Revisar demanda de impresoras y reprogramar ventanas." },
+          { cod_serv: "SRVT01", desc_serv: "Cambio de puerto de carga USB-C", programados: 3, ejecutados: 2 }
+        ]
+      }),
       {
         periodo: "202610",
         origen: "PDF",

@@ -44,7 +44,7 @@
       nav: [
         { view: "catalogos", label: "Catálogos y parámetros" },
         { view: "clientes_tecnicos", label: "Clientes y técnicos" },
-        { view: "indicadores", label: "Dashboard de KPIs" }
+        { view: "indicadores", label: "KPIs" }
       ]
     },
     operario: {
@@ -95,7 +95,7 @@
       subtitle: "Generación de lotes y turnos por ventana operativa, isla y técnico"
     },
     indicadores: {
-      title: "Dashboard de KPIs",
+      title: "KPIs",
       subtitle: "Indicadores mensuales calculados por el Batch (solo lectura gerencial)"
     }
   };
@@ -187,7 +187,7 @@
       resultado: null
     },
     indicadores: {
-      periodo: "202610",
+      periodo: "202611",
       tab: "tiempo"
     }
   };
@@ -569,6 +569,9 @@
     } else if (sess.role === "gerente") {
       ui.catalogosTab = "servicios";
       ui.servicioEditando = null;
+      var kpiPeriods = getAvailableKpiPeriods(state);
+      ui.indicadores.periodo = kpiPeriods[0] || "202611";
+      ui.indicadores.tab = "tiempo";
     } else if (sess.role === "operario") {
       ui.visorVivo.liveTab = "lotes";
     }
@@ -739,6 +742,9 @@
     ui.misServicios.comprobanteSeleccionado = null;
     ui.taller.ticketActivo = "1000000107";
     ui.taller.busqueda = "1000000107";
+    var resetKpiPeriods = getAvailableKpiPeriods(state);
+    ui.indicadores.periodo = resetKpiPeriods[0] || "202611";
+    ui.indicadores.tab = "tiempo";
     if (currentSession && currentSession.role === "cliente") {
       applyRoleDefaults(currentSession);
     } else {
@@ -6019,7 +6025,7 @@
     }
   }
 
-  // --- 6. Dashboard de KPIs (solo lectura mensual del Batch, exclusivo Gerente) ---
+  // --- 6. KPIs mensuales (solo lectura del Batch, exclusivo Gerente) ---
   function renderKpiBarCell(pctVal, nivel) {
     var pct = Math.max(0, Math.min(100, Number(pctVal || 0)));
     var barCls = nivel === "Alto" ? "ok" : nivel === "Medio" ? "warn" : "danger";
@@ -6028,6 +6034,108 @@
       '<div class="kpi-bar-track"><div class="kpi-bar-fill ' + barCls + '" style="width:' + pct.toFixed(0) + '%"></div></div>' +
       '<span class="mono strong">' + esc(formatPct(pctVal)) + '</span>' +
       '</div>'
+    );
+  }
+
+  function renderKpiHowDetails(formula, rangos) {
+    return (
+      '<details class="kpi-how-details">' +
+      '<summary>Cómo se calcula</summary>' +
+      '<div class="kpi-how-body">' +
+      '<div><strong>Fórmula:</strong> <span class="mono">' + esc(formula || "—") + '</span></div>' +
+      '<div><strong>Rangos de decisión:</strong> ' + esc(rangos || "Por definir") + '</div>' +
+      '</div>' +
+      '</details>'
+    );
+  }
+
+  function buildCapacidadDonutSlices(filas) {
+    var sorted = (filas || []).slice().sort(function (a, b) {
+      var diff = Number(b.ejecutados || 0) - Number(a.ejecutados || 0);
+      if (diff !== 0) return diff;
+      return String(a.cod_serv || "").localeCompare(String(b.cod_serv || ""));
+    });
+    var palette = ["#2563eb", "#0d9488", "#d97706", "#7c3aed", "#db2777"];
+    var otrosColor = "#64748b";
+    var slices = [];
+    var topList = sorted.length > 5 ? sorted.slice(0, 5) : sorted;
+    for (var i = 0; i < topList.length; i++) {
+      var item = topList[i];
+      slices.push({
+        label: item.cod_serv + " · " + item.desc_serv,
+        shortCode: item.cod_serv,
+        ejecutados: Number(item.ejecutados || 0),
+        color: palette[i % palette.length]
+      });
+    }
+    if (sorted.length > 5) {
+      var rest = sorted.slice(5);
+      var restSum = rest.reduce(function (acc, it) { return acc + Number(it.ejecutados || 0); }, 0);
+      var restCodes = rest.map(function (it) { return it.cod_serv; }).join(", ");
+      slices.push({
+        label: "Otros (" + rest.length + " servicios: " + restCodes + ")",
+        shortCode: "Otros",
+        ejecutados: restSum,
+        color: otrosColor
+      });
+    }
+    var totalEjec = slices.reduce(function (acc, s) { return acc + s.ejecutados; }, 0);
+    return {
+      totalEjec: totalEjec,
+      slices: slices.map(function (s) {
+        return {
+          label: s.label,
+          shortCode: s.shortCode,
+          ejecutados: s.ejecutados,
+          color: s.color,
+          sharePct: totalEjec > 0 ? Math.round((s.ejecutados * 10000) / totalEjec) / 100 : 0
+        };
+      })
+    };
+  }
+
+  function renderCapacidadDonutChart(filas) {
+    var info = buildCapacidadDonutSlices(filas);
+    var total = info.totalEjec;
+    var r = 74;
+    var circ = 2 * Math.PI * r;
+    var offsetAcc = 0;
+    var circlesSvg = info.slices.map(function (sl) {
+      if (total <= 0 || sl.ejecutados <= 0) return "";
+      var segLen = (sl.ejecutados / total) * circ;
+      var dashArray = segLen.toFixed(2) + " " + circ.toFixed(2);
+      var dashOffset = (-offsetAcc).toFixed(2);
+      offsetAcc += segLen;
+      return (
+        '<circle cx="110" cy="110" r="' + r + '" fill="none" stroke="' + sl.color + '"' +
+        ' stroke-width="32" stroke-dasharray="' + dashArray + '" stroke-dashoffset="' + dashOffset + '"' +
+        ' transform="rotate(-90 110 110)"><title>' + esc(sl.label + ": " + sl.ejecutados + " ejecutados (" + formatPct(sl.sharePct) + ")") + '</title></circle>'
+      );
+    }).join("");
+
+    var legendHtml = info.slices.map(function (sl) {
+      return (
+        '<li>' +
+        '<div class="kpi-donut-legend-left">' +
+        '<span class="kpi-swatch" style="background:' + sl.color + '"></span>' +
+        '<span class="kpi-donut-legend-name">' + esc(sl.label) + '</span>' +
+        '</div>' +
+        '<span class="kpi-donut-legend-val">' + sl.ejecutados + ' (' + esc(formatPct(sl.sharePct)) + ')</span>' +
+        '</li>'
+      );
+    }).join("");
+
+    return (
+      '<div class="kpi-donut-wrap">' +
+      '<svg class="kpi-donut-svg" viewBox="0 0 220 220" role="img" aria-label="Distribución de mantenimientos ejecutados por servicio">' +
+      '<circle cx="110" cy="110" r="' + r + '" fill="none" stroke="#e2e8f0" stroke-width="32"></circle>' +
+      circlesSvg +
+      '<text x="110" y="106" text-anchor="middle" font-size="28" font-weight="700" fill="#0f172a">' + total + '</text>' +
+      '<text x="110" y="126" text-anchor="middle" font-size="11.5" fill="#475569">ejecutados</text>' +
+      '</svg>' +
+      '<ul class="kpi-donut-legend">' + legendHtml + '</ul>' +
+      '</div>' +
+      '<div class="kpi-donut-note">La dona muestra la distribución de los ' + total + ' mantenimientos ejecutados (hasta 5 servicios principales' + (filas.length > 5 ? ' y el resto agrupado en Otros' : '') + '). El porcentaje de aprovechamiento por servicio se muestra en la tabla inferior.</div>'
     );
   }
 
@@ -6052,21 +6160,85 @@
           '</div>';
       } else {
         var tpCtrl = tp.control || {};
+        var tpCerrados = Number(tpCtrl.cerrados_totales || 0);
+        var tpDentro = Number(tpCtrl.dentro_duracion || 0);
+        var tpFuera = Number(tpCtrl.fuera_duracion || 0);
+        var tpGlobalPct = tpCerrados > 0 ? Math.round((tpDentro * 10000) / tpCerrados) / 100 : 0;
+        var tpGlobalNivel = tpGlobalPct >= 90 ? "Alto" : tpGlobalPct >= 60 ? "Medio" : "Bajo";
+        var tpGlobalCls = tpGlobalNivel === "Alto" ? "badge-ok" : tpGlobalNivel === "Medio" ? "badge-warn" : "badge-danger";
+
+        // Ordenar servicios con más retrasos primero
+        var tpFilas = tp.filas.slice().sort(function (a, b) {
+          var diffRet = Number(b.fuera_tiempo || 0) - Number(a.fuera_tiempo || 0);
+          if (diffRet !== 0) return diffRet;
+          var diffPct = Number(a.porcentaje || 0) - Number(b.porcentaje || 0);
+          if (diffPct !== 0) return diffPct;
+          return String(a.cod_serv || "").localeCompare(String(b.cod_serv || ""));
+        });
+        var tpMaxRow = tpFilas.reduce(function (m, r) {
+          return Math.max(m, Number(r.dentro_tiempo || 0) + Number(r.fuera_tiempo || 0));
+        }, 1);
+        var tpFoco = tpFilas.find(function (r) { return Number(r.fuera_tiempo || 0) > 0; }) || null;
+
         origenChipHtml = tp.origen === "DEMO"
           ? '<span class="badge badge-demo">' + esc(tp.etiqueta_origen || "Datos de demostración") + '</span>'
           : '<span class="badge badge-pdf">Ref. PC4 / PDF</span>';
+
+        var tpBarsHtml = tpFilas.map(function (f) {
+          var d = Number(f.dentro_tiempo || 0);
+          var fu = Number(f.fuera_tiempo || 0);
+          var rowTot = d + fu;
+          var trackPct = tpMaxRow > 0 ? Math.max(8, (rowTot / tpMaxRow) * 100) : 100;
+          var wDentro = rowTot > 0 ? (d / rowTot) * 100 : 0;
+          var wFuera = rowTot > 0 ? (fu / rowTot) * 100 : 0;
+          var bCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : "badge-danger";
+          return (
+            '<div class="kpi-stacked-row" data-codserv="' + esc(f.cod_serv) + '">' +
+            '<div class="kpi-row-head">' +
+            '<div class="kpi-row-title"><span class="mono strong">' + esc(f.cod_serv) + '</span><span>' + esc(f.desc_serv) + '</span><span class="subtle">(' + f.duracion_min + ' min est.)</span></div>' +
+            '<span class="badge ' + bCls + '">' + esc(formatPct(f.porcentaje)) + ' · ' + esc(f.nivel) + '</span>' +
+            '</div>' +
+            '<div class="kpi-stacked-track" role="img" aria-label="' + esc(f.cod_serv + ": " + d + " dentro y " + fu + " fuera de tiempo") + '">' +
+            '<div class="kpi-stacked-inner" style="width:' + trackPct.toFixed(1) + '%">' +
+            (d > 0 ? '<div class="kpi-stacked-seg ok" style="width:' + wDentro.toFixed(1) + '%">' + d + '</div>' : '') +
+            (fu > 0 ? '<div class="kpi-stacked-seg danger" style="width:' + wFuera.toFixed(1) + '%">' + fu + '</div>' : '') +
+            '</div>' +
+            '</div>' +
+            '<div class="kpi-row-meta">' +
+            '<span><strong>' + d + '</strong> dentro · <strong>' + fu + '</strong> fuera (total ' + rowTot + ')</span>' +
+            '<span>Decisión: ' + esc(f.decision || "—") + '</span>' +
+            '</div>' +
+            '</div>'
+          );
+        }).join("");
+
         tabHtml =
-          '<div class="callout callout-info">' +
-          '<div><strong>Fórmula:</strong> <span class="mono">' + esc(tp.formula) + '</span></div>' +
-          '<div style="margin-top:4px"><strong>Rangos propuestos (demo):</strong> ' + esc(tp.rangos || "Por definir") + '</div>' +
+          '<div class="kpi-headline-row">' +
+          '<div class="kpi-headline-card"><div class="kpi-headline-label">Cumplimiento general</div><div class="kpi-headline-val mono">' + esc(formatPct(tpGlobalPct)) + ' <span class="badge ' + tpGlobalCls + '">' + esc(tpGlobalNivel) + '</span></div><div class="kpi-headline-sub">' + tpDentro + ' dentro · ' + tpFuera + ' fuera de ' + tpCerrados + ' cerrados</div></div>' +
+          '<div class="kpi-headline-card"><div class="kpi-headline-label">Prioridad de revisión</div><div class="kpi-headline-val">' + esc(tpFoco ? (tpFoco.cod_serv + " · " + tpFoco.desc_serv) : "Sin retrasos") + '</div><div class="kpi-headline-sub">' + esc(tpFoco ? (tpFoco.fuera_tiempo + " atención(es) fuera de tiempo · " + formatPct(tpFoco.porcentaje)) : "Todos los servicios cumplen") + '</div></div>' +
           '</div>' +
-          '<div class="stat-grid">' +
-          '<div class="stat-box"><div class="stat-label">Estadística de Control — Cerrados</div><div class="stat-value mono">' + (tpCtrl.cerrados_totales !== undefined && tpCtrl.cerrados_totales !== null ? tpCtrl.cerrados_totales : 0) + ' = ' + (tpCtrl.dentro_duracion || 0) + ' + ' + (tpCtrl.fuera_duracion || 0) + '</div><div class="subtle">cerrados = dentro del tiempo + fuera de tiempo</div></div>' +
+          '<div class="kpi-visual-grid">' +
+          '<div class="kpi-chart-panel">' +
+          '<h4 class="kpi-panel-title">Cumplimiento de tiempo por servicio (más retrasos primero)</h4>' +
+          '<div class="kpi-legend">' +
+          '<span class="kpi-legend-item"><span class="kpi-swatch ok"></span>Dentro del tiempo previsto</span>' +
+          '<span class="kpi-legend-item"><span class="kpi-swatch danger"></span>Fuera de tiempo (retraso)</span>' +
           '</div>' +
+          '<div class="kpi-stacked-chart" id="kpi-chart-tiempo">' + tpBarsHtml + '</div>' +
+          '</div>' +
+          '<aside class="kpi-control-panel" aria-label="Estadística de Control">' +
+          '<h4 class="kpi-panel-title">Estadística de Control</h4>' +
+          '<div class="kpi-control-list">' +
+          '<div class="kpi-control-item"><div class="kpi-control-item-label">Atenciones cerradas</div><div class="kpi-control-item-eq">' + tpCerrados + ' = ' + tpDentro + ' + ' + tpFuera + '</div><div class="kpi-control-item-sub">cerrados = dentro + fuera de tiempo</div></div>' +
+          '<div class="kpi-control-item"><div class="kpi-control-item-label">Servicios evaluados</div><div class="kpi-control-item-eq">' + tpFilas.length + '</div><div class="kpi-control-item-sub">' + tpFilas.filter(function (r) { return r.fuera_tiempo > 0; }).length + ' con retrasos registrados</div></div>' +
+          '</div>' +
+          '</aside>' +
+          '</div>' +
+          renderKpiHowDetails(tp.formula, tp.rangos) +
           '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">duracion_min</th><th class="num">Dentro</th><th class="num">Fuera</th><th>Cumplimiento</th><th>Semáforo</th><th>Decisión gerencial</th></tr></thead><tbody>' +
-          tp.filas.map(function (f) {
+          tpFilas.map(function (f) {
             var bCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : f.nivel === "Bajo" ? "badge-danger" : "badge-pending";
-            return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.duracion_min + ' min</td><td class="num">' + (f.dentro_tiempo !== null && f.dentro_tiempo !== undefined ? f.dentro_tiempo : "—") + '</td><td class="num">' + (f.fuera_tiempo !== null && f.fuera_tiempo !== undefined ? f.fuera_tiempo : "—") + '</td><td>' + renderKpiBarCell(f.porcentaje, f.nivel) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel || "—") + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
+            return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.duracion_min + ' min</td><td class="num">' + f.dentro_tiempo + '</td><td class="num">' + f.fuera_tiempo + '</td><td>' + renderKpiBarCell(f.porcentaje, f.nivel) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel || "—") + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
           }).join("") +
           '</tbody></table></div>';
       }
@@ -6078,20 +6250,76 @@
           '<div class="subtle" style="margin-top:6px">HIST_KPI_TECNICO no registra resultados históricos para el periodo ' + esc(formatPeriodDisplay(ind.periodo)) + '.</div>' +
           '</div>';
       } else {
+        var tcCtrl = tc.control || {};
+        var tcGlobalPct = Number(tcCtrl.acciones_totales || 0) > 0
+          ? Math.round((Number(tcCtrl.realizadas || 0) * 10000) / Number(tcCtrl.acciones_totales || 1)) / 100
+          : 0;
+        var tcGlobalNivel = tcGlobalPct >= 95 ? "Alto" : tcGlobalPct >= 85 ? "Medio" : "Bajo";
+        var tcGlobalCls = tcGlobalNivel === "Alto" ? "badge-ok" : tcGlobalNivel === "Medio" ? "badge-warn" : "badge-danger";
+
+        // Mostrar primero a quienes requieren atención (menor efectividad primero)
+        var tcFilas = tc.filas.slice().sort(function (a, b) {
+          var diffEf = Number(a.efectividad || 0) - Number(b.efectividad || 0);
+          if (diffEf !== 0) return diffEf;
+          var diffFall = Number(b.fallidas || 0) - Number(a.fallidas || 0);
+          if (diffFall !== 0) return diffFall;
+          return String(a.cod_tecnico || "").localeCompare(String(b.cod_tecnico || ""));
+        });
+        var tcEnAtencion = tcFilas.filter(function (f) { return Number(f.efectividad || 0) < 95; }).length;
+
         origenChipHtml = tc.origen === "DEMO"
-          ? '<span class="badge badge-demo">Datos de demostración</span>'
+          ? '<span class="badge badge-demo">' + esc(tc.etiqueta_origen || "Datos de demostración") + '</span>'
           : '<span class="badge badge-pdf">Ref. PC4 / PDF</span>';
+
+        var tcBarsHtml = tcFilas.map(function (f) {
+          var pct = Math.max(0, Math.min(100, Number(f.efectividad || 0)));
+          var fillCls = f.nivel === "Alto" ? "ok" : f.nivel === "Medio" ? "warn" : "danger";
+          var tCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : "badge-danger";
+          var accionCorta = f.nivel === "Alto" ? "Mantener desempeño" : f.nivel === "Medio" ? "Seguimiento" : "Capacitación";
+          return (
+            '<div class="kpi-horiz-row" data-codtecnico="' + esc(f.cod_tecnico) + '">' +
+            '<div class="kpi-row-head">' +
+            '<div class="kpi-row-title"><span class="mono strong">' + esc(f.cod_tecnico) + '</span><span>' + esc(f.nom_tecnico) + '</span></div>' +
+            '<span class="badge ' + tCls + '">' + esc(accionCorta) + '</span>' +
+            '</div>' +
+            '<div class="kpi-horiz-bar-line">' +
+            '<div class="kpi-horiz-track"><div class="kpi-horiz-fill ' + fillCls + '" style="width:' + pct.toFixed(1) + '%"></div></div>' +
+            '<span class="kpi-horiz-pct mono">' + esc(formatPct(f.efectividad)) + '</span>' +
+            '</div>' +
+            '<div class="kpi-row-meta">' +
+            '<span><strong>' + f.realizadas + '</strong> realizadas · <strong>' + f.fallidas + '</strong> fallidas</span>' +
+            '<span>' + esc(f.decision || "—") + '</span>' +
+            '</div>' +
+            '</div>'
+          );
+        }).join("");
+
         tabHtml =
-          '<div class="callout callout-info">' +
-          '<div><strong>Fórmula:</strong> <span class="mono">' + esc(tc.formula) + '</span></div>' +
-          '<div style="margin-top:4px"><strong>Rangos:</strong> ' + esc(tc.rangos) + '</div>' +
+          '<div class="kpi-headline-row">' +
+          '<div class="kpi-headline-card"><div class="kpi-headline-label">Efectividad promedio</div><div class="kpi-headline-val mono">' + esc(formatPct(tcGlobalPct)) + ' <span class="badge ' + tcGlobalCls + '">' + esc(tcGlobalNivel) + '</span></div><div class="kpi-headline-sub">' + tcCtrl.realizadas + ' realizadas · ' + tcCtrl.fallidas + ' fallidas</div></div>' +
+          '<div class="kpi-headline-card"><div class="kpi-headline-label">Técnicos que requieren atención</div><div class="kpi-headline-val mono">' + tcEnAtencion + ' de ' + tcFilas.length + '</div><div class="kpi-headline-sub">Con efectividad menor al 95 %</div></div>' +
           '</div>' +
-          '<div class="stat-grid">' +
-          '<div class="stat-box"><div class="stat-label">Estadística de Control — Descarga</div><div class="stat-value mono">' + tc.control.descargados + ' = ' + tc.control.excluidos + ' + ' + tc.control.rechazados + ' + ' + tc.control.procesados + '</div><div class="subtle">descargados = excluidos + rechazados + procesados</div></div>' +
-          '<div class="stat-box"><div class="stat-label">Estadística de Control — Acciones</div><div class="stat-value mono">' + tc.control.acciones_totales + ' = ' + tc.control.realizadas + ' + ' + tc.control.fallidas + '</div><div class="subtle">acciones = realizadas + fallidas</div></div>' +
+          '<div class="kpi-visual-grid">' +
+          '<div class="kpi-chart-panel">' +
+          '<h4 class="kpi-panel-title">Efectividad por técnico (prioridad de atención primero)</h4>' +
+          '<div class="kpi-legend">' +
+          '<span class="kpi-legend-item"><span class="kpi-swatch danger"></span>&lt; 85 % Capacitación</span>' +
+          '<span class="kpi-legend-item"><span class="kpi-swatch warn"></span>85 % a &lt; 95 % Seguimiento</span>' +
+          '<span class="kpi-legend-item"><span class="kpi-swatch ok"></span>95 % a 100 % Mantener desempeño</span>' +
           '</div>' +
+          '<div class="kpi-horiz-chart" id="kpi-chart-tecnico">' + tcBarsHtml + '</div>' +
+          '</div>' +
+          '<aside class="kpi-control-panel" aria-label="Estadística de Control">' +
+          '<h4 class="kpi-panel-title">Estadística de Control</h4>' +
+          '<div class="kpi-control-list">' +
+          '<div class="kpi-control-item"><div class="kpi-control-item-label">Descarga</div><div class="kpi-control-item-eq">' + tcCtrl.descargados + ' = ' + tcCtrl.excluidos + ' + ' + tcCtrl.rechazados + ' + ' + tcCtrl.procesados + '</div><div class="kpi-control-item-sub">descargados = excluidos + rechazados + procesados</div></div>' +
+          '<div class="kpi-control-item"><div class="kpi-control-item-label">Acciones evaluadas</div><div class="kpi-control-item-eq">' + tcCtrl.acciones_totales + ' = ' + tcCtrl.realizadas + ' + ' + tcCtrl.fallidas + '</div><div class="kpi-control-item-sub">acciones = realizadas + fallidas</div></div>' +
+          '</div>' +
+          '</aside>' +
+          '</div>' +
+          renderKpiHowDetails(tc.formula, tc.rangos) +
           '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_tecnico</th><th>Técnico</th><th class="num">Realizadas</th><th class="num">Fallidas</th><th>Efectividad</th><th>Semáforo</th><th>Decisión gerencial</th></tr></thead><tbody>' +
-          tc.filas.map(function (f) {
+          tcFilas.map(function (f) {
             var tCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : "badge-danger";
             return '<tr><td class="mono strong">' + esc(f.cod_tecnico) + '</td><td>' + esc(f.nom_tecnico) + '</td><td class="num">' + f.realizadas + '</td><td class="num">' + f.fallidas + '</td><td>' + renderKpiBarCell(f.efectividad, f.nivel) + '</td><td><span class="badge ' + tCls + '">' + esc(f.nivel) + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
           }).join("") +
@@ -6105,22 +6333,46 @@
           '<div class="subtle" style="margin-top:6px">HIST_KPI_CAPACIDAD no registra resultados históricos para el periodo ' + esc(formatPeriodDisplay(ind.periodo)) + '.</div>' +
           '</div>';
       } else {
+        var cpCtrl = cp.control || {};
+        var cpGlobalPct = Number(cpCtrl.programados_totales || 0) > 0
+          ? Math.round((Number(cpCtrl.ejecutados_totales || 0) * 10000) / Number(cpCtrl.programados_totales || 1)) / 100
+          : 0;
+        var cpGlobalNivel = cpGlobalPct >= 85 ? "Alto" : cpGlobalPct >= 60 ? "Medio" : "Bajo";
+        var cpGlobalCls = cpGlobalNivel === "Alto" ? "badge-ok" : cpGlobalNivel === "Medio" ? "badge-warn" : "badge-danger";
+
+        var cpFilas = cp.filas.slice().sort(function (a, b) {
+          var diffEj = Number(b.ejecutados || 0) - Number(a.ejecutados || 0);
+          if (diffEj !== 0) return diffEj;
+          return String(a.cod_serv || "").localeCompare(String(b.cod_serv || ""));
+        });
+
         origenChipHtml = cp.origen === "DEMO"
-          ? '<span class="badge badge-demo">Datos de demostración</span>'
+          ? '<span class="badge badge-demo">' + esc(cp.etiqueta_origen || "Datos de demostración") + '</span>'
           : '<span class="badge badge-pdf">Ref. PC4 / PDF</span>';
+
         tabHtml =
-          '<div class="callout callout-info">' +
-          '<div><strong>Fórmula:</strong> <span class="mono">' + esc(cp.formula) + '</span></div>' +
-          '<div style="margin-top:4px"><strong>Rangos:</strong> ' + esc(cp.rangos) + '</div>' +
+          '<div class="kpi-headline-row">' +
+          '<div class="kpi-headline-card"><div class="kpi-headline-label">Aprovechamiento global</div><div class="kpi-headline-val mono">' + esc(formatPct(cpGlobalPct)) + ' <span class="badge ' + cpGlobalCls + '">' + esc(cpGlobalNivel) + '</span></div><div class="kpi-headline-sub">' + cpCtrl.ejecutados_totales + ' ejecutados de ' + cpCtrl.programados_totales + ' programados</div></div>' +
+          '<div class="kpi-headline-card"><div class="kpi-headline-label">Turnos no ejecutados</div><div class="kpi-headline-val mono">' + cpCtrl.no_ejecutados_totales + '</div><div class="kpi-headline-sub">En ' + cpFilas.length + ' servicio(s) del periodo</div></div>' +
           '</div>' +
-          '<div class="stat-grid">' +
-          '<div class="stat-box"><div class="stat-label">Estadística de Control — Lotes</div><div class="stat-value mono">' + cp.control.lotes_totales + ' = ' + cp.control.lotes_excluidos + ' + ' + cp.control.lotes_rechazados + ' + ' + cp.control.lotes_procesados + '</div><div class="subtle">lotes = excluidos + rechazados + procesados</div></div>' +
-          '<div class="stat-box"><div class="stat-label">Estadística de Control — Tickets</div><div class="stat-value mono">' + cp.control.programados_totales + ' = ' + cp.control.ejecutados_totales + ' + ' + cp.control.no_ejecutados_totales + '</div><div class="subtle">programados = ejecutados + no ejecutados</div></div>' +
+          '<div class="kpi-visual-grid">' +
+          '<div class="kpi-chart-panel" id="kpi-chart-capacidad">' +
+          '<h4 class="kpi-panel-title">Concentración del trabajo realizado (mantenimientos ejecutados)</h4>' +
+          renderCapacidadDonutChart(cpFilas) +
           '</div>' +
-          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">Ejecutados</th><th class="num">Programados</th><th>Aprovechamiento</th><th>Semáforo</th><th>Decisión gerencial</th></tr></thead><tbody>' +
-          cp.filas.map(function (f) {
+          '<aside class="kpi-control-panel" aria-label="Estadística de Control">' +
+          '<h4 class="kpi-panel-title">Estadística de Control</h4>' +
+          '<div class="kpi-control-list">' +
+          '<div class="kpi-control-item"><div class="kpi-control-item-label">Lotes</div><div class="kpi-control-item-eq">' + cpCtrl.lotes_totales + ' = ' + cpCtrl.lotes_excluidos + ' + ' + cpCtrl.lotes_rechazados + ' + ' + cpCtrl.lotes_procesados + '</div><div class="kpi-control-item-sub">lotes = excluidos + rechazados + procesados</div></div>' +
+          '<div class="kpi-control-item"><div class="kpi-control-item-label">Tickets</div><div class="kpi-control-item-eq">' + cpCtrl.programados_totales + ' = ' + cpCtrl.ejecutados_totales + ' + ' + cpCtrl.no_ejecutados_totales + '</div><div class="kpi-control-item-sub">programados = ejecutados + no ejecutados</div></div>' +
+          '</div>' +
+          '</aside>' +
+          '</div>' +
+          renderKpiHowDetails(cp.formula, cp.rangos) +
+          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">Programados</th><th class="num">Ejecutados</th><th>Aprovechamiento</th><th>Semáforo</th><th>Decisión gerencial</th></tr></thead><tbody>' +
+          cpFilas.map(function (f) {
             var bCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : "badge-danger";
-            return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.ejecutados + '</td><td class="num">' + f.programados + '</td><td>' + renderKpiBarCell(f.aprovechamiento, f.nivel) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel) + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
+            return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.programados + '</td><td class="num">' + f.ejecutados + '</td><td>' + renderKpiBarCell(f.aprovechamiento, f.nivel) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel) + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
           }).join("") +
           '</tbody></table></div>';
       }
@@ -6137,7 +6389,7 @@
     body.innerHTML =
       '<div class="card">' +
       '<div class="card-header">' +
-      '<div class="btn-row"><h3 class="card-title">Dashboard de KPIs mensuales</h3>' + origenChipHtml + '</div>' +
+      '<div class="btn-row"><h3 class="card-title">KPIs</h3>' + origenChipHtml + '</div>' +
       '<div class="btn-row">' +
       '<label class="subtle" for="ind-periodo">Periodo</label>' +
       '<select id="ind-periodo" class="mono">' + periodoOptsHtml + '</select>' +

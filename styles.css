@@ -1269,3 +1269,372 @@ table.compact-table tbody tr.row-highlight {
 .kpi-bar-fill.danger {
   background: #dc2626;
 }
+
+/* KPIs Dashboard visual layout (Gerente) */
+.kpi-headline-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin: 12px 0 14px;
+}
+
+.kpi-headline-card {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.kpi-headline-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-subtle);
+}
+
+.kpi-headline-val {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 2px;
+  line-height: 1.2;
+}
+
+.kpi-headline-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.kpi-visual-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(240px, 0.85fr);
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 14px;
+}
+
+.kpi-chart-panel,
+.kpi-control-panel {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 14px;
+}
+
+.kpi-panel-title {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.kpi-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.kpi-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kpi-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.kpi-swatch.ok { background: #16a34a; }
+.kpi-swatch.warn { background: #d97706; }
+.kpi-swatch.danger { background: #dc2626; }
+
+/* Barras apiladas horizontales (Tiempo estimado) */
+.kpi-stacked-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kpi-stacked-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.kpi-stacked-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.kpi-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.kpi-row-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.kpi-stacked-track {
+  width: 100%;
+  height: 22px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  display: flex;
+  align-items: stretch;
+}
+
+.kpi-stacked-inner {
+  display: flex;
+  height: 100%;
+  min-width: 16px;
+}
+
+.kpi-stacked-seg {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.kpi-stacked-seg.ok { background: #16a34a; }
+.kpi-stacked-seg.danger { background: #dc2626; }
+
+.kpi-row-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Barras horizontales (Efectividad por técnico) */
+.kpi-horiz-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kpi-horiz-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.kpi-horiz-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.kpi-horiz-bar-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kpi-horiz-track {
+  flex: 1;
+  height: 16px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.kpi-horiz-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.kpi-horiz-fill.ok { background: #16a34a; }
+.kpi-horiz-fill.warn { background: #d97706; }
+.kpi-horiz-fill.danger { background: #dc2626; }
+
+.kpi-horiz-pct {
+  min-width: 58px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* Gráfico de dona SVG (Aprovechamiento de capacidad) */
+.kpi-donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.kpi-donut-svg {
+  width: 196px;
+  height: 196px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.kpi-donut-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kpi-donut-legend li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.kpi-donut-legend-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kpi-donut-legend-name {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.kpi-donut-legend-val {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.kpi-donut-note {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Bloque compacto Estadística de Control */
+.kpi-control-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kpi-control-item {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 5px;
+  padding: 9px 11px;
+}
+
+.kpi-control-item-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-subtle);
+}
+
+.kpi-control-item-eq {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 2px;
+}
+
+.kpi-control-item-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+/* Opción discreta Cómo se calcula */
+.kpi-how-details {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.kpi-how-details summary {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--primary, #1d4ed8);
+  padding: 3px 0;
+  user-select: none;
+}
+
+.kpi-how-details summary:hover {
+  text-decoration: underline;
+}
+
+.kpi-how-body {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+@media (max-width: 900px) {
+  .kpi-visual-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .kpi-donut-wrap {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kpi-donut-svg {
+    margin: 0 auto;
+  }
+  .kpi-donut-legend {
+    min-width: 0;
+  }
+}
