@@ -4554,11 +4554,6 @@
       ? getFamilyName(state, activoMatch.cod_familia)
       : "Selecciona un equipo";
 
-    var docPlaceholder = v.tipo_doc === "06"
-      ? "11 dígitos"
-      : v.tipo_doc === "04"
-        ? "Hasta 12 caracteres"
-        : "8 dígitos";
     var docMaxLen = v.tipo_doc === "06" ? 11 : v.tipo_doc === "04" ? 12 : 8;
     var docInputMode = v.tipo_doc === "04" ? "text" : "numeric";
 
@@ -4734,7 +4729,7 @@
       '<option value="06"' + (v.tipo_doc === "06" ? " selected" : "") + '>RUC</option>' +
       '<option value="04"' + (v.tipo_doc === "04" ? " selected" : "") + '>Carné de extranjería</option>' +
       '</select></div>' +
-      '<div class="field"><label for="venta-cliente">Número de documento</label><input id="venta-cliente" class="mono" type="text" inputmode="' + docInputMode + '" maxlength="' + docMaxLen + '" placeholder="' + esc(docPlaceholder) + '" value="' + esc(v.cod_cliente) + '"><div id="venta-doc-error" class="subtle" style="color:#b91c1c;margin-top:2px">' + esc(docInlineErr || "") + '</div></div>' +
+      '<div class="field"><label for="venta-cliente">Número de documento</label><input id="venta-cliente" class="mono" type="text" inputmode="' + docInputMode + '" maxlength="' + docMaxLen + '" value="' + esc(v.cod_cliente) + '"><div id="venta-doc-error" class="subtle" style="color:#b91c1c;margin-top:2px">' + esc(docInlineErr || "") + '</div></div>' +
       '<div class="field"><label for="venta-serie">Número de serie</label>' + serieSelectHtml + '</div>' +
       '<div class="field"><label>Categoría del equipo</label><div id="venta-familia-text" class="readonly-field-box' + (activoMatch ? '' : ' muted') + '">' + esc(categoriaDisplay) + '</div></div>' +
       '<div class="field"><label for="venta-serv">Servicio</label><select id="venta-serv"' + (ventaServiciosFiltrados.length === 0 ? ' disabled' : '') + '>' +
