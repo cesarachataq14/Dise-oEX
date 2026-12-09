@@ -894,6 +894,46 @@ table.compact-table tbody tr.row-highlight {
   color: var(--warn-text);
 }
 
+.readonly-field-box {
+  width: 100%;
+  min-height: 31px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+}
+
+.readonly-field-box.muted {
+  color: var(--text-subtle);
+}
+
+.chip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.inline-register-box {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--info-border);
+  background: var(--info-bg);
+  border-radius: 4px;
+}
+
+.inline-register-box h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--info-text);
+}
+
 .pill-list {
   display: flex;
   gap: 6px;

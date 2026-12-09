@@ -1435,6 +1435,22 @@
         ult_cod_cta_mto: "5000000004",
         estado: "A",
         origen: "DEMO"
+      },
+      {
+        nro_serie: "LAP001",
+        cod_familia: "LAP1",
+        tipo_doc: "01",
+        cod_cliente: "45892134",
+        modelo: "Laptop Ultrabook 15\"",
+        metrica_acum: 4,
+        unidad_metrica: "MES",
+        tot_mto_realiz: 0,
+        tot_mto_pend: 0,
+        tot_fallas_hist: 0,
+        fec_ult_mto: "20260615",
+        ult_cod_cta_mto: "",
+        estado: "A",
+        origen: "DEMO"
       }
     ],
 
@@ -1534,6 +1550,22 @@
         tot_ejec: 0,
         estado_lote: "G",
         nota_lote: "Lote auxiliar de demo en proceso en taller para la cuenta del cliente de prueba.",
+        origen: "DEMO"
+      },
+      {
+        cod_lote: "20260007",
+        cod_serv: "SRVL01",
+        fecha: "20261026",
+        hora_inicio: "1400",
+        hora_fin: "1500",
+        tot_prog: 1,
+        tot_res: 0,
+        tot_vend: 0,
+        tot_disp: 1,
+        tot_canc: 0,
+        tot_ejec: 0,
+        estado_lote: "A",
+        nota_lote: "Lote auxiliar de demo para servicio de laptop (SRVL01).",
         origen: "DEMO"
       }
     ],
@@ -1665,6 +1697,20 @@
         tip_cola: "N",
         estado_ticket: "V",
         maquinaria_herramienta: "Estación térmica IR-200 / Analizador AL-40",
+        falla_adicional: null,
+        origen: "DEMO"
+      },
+      {
+        cod_lote: "20260007",
+        cod_ticket: "1000000110",
+        cod_isla: "ISL2",
+        cod_tecnico: "100003",
+        fecha: "20261026",
+        hora_inicio: "1400",
+        hora_fin: "1500",
+        tip_cola: "N",
+        estado_ticket: "D",
+        maquinaria_herramienta: "Estación térmica IR-200 / Kit ESD",
         falla_adicional: null,
         origen: "DEMO"
       }
@@ -2079,8 +2125,8 @@
     ultimaCorridaBatch: null,
     ultimoComprobanteVenta: null,
     ultimoCambioLive: null,
-    secuenciaLote: 20260007,
-    secuenciaTicket: 1000000110,
+    secuenciaLote: 20260008,
+    secuenciaTicket: 1000000111,
     secuenciaCuentaMto: 5000000006,
     secuenciaPrrAccion: 11,
     secuenciaPrrMonitoreo: 4,

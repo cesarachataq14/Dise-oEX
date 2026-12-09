@@ -133,7 +133,13 @@
       cotizacion: null,
       cotizacionFirma: "",
       cotizacionInvalida: false,
-      comprobanteSeleccionado: null
+      comprobanteSeleccionado: null,
+      servicioIncompatibleMsg: "",
+      registroEquipo: {
+        abierto: false,
+        cod_familia: "LAP1",
+        modelo: ""
+      }
     },
     misServicios: {
       ticketSeleccionado: null,
@@ -395,7 +401,7 @@
         prrMax = Math.max(prrMax, parseInt(savedState.BITACORA_ACCIONES_MTO[api].prr, 10) || 0);
       }
 
-      var demoLoteIds = ["20260004", "20260006"];
+      var demoLoteIds = ["20260004", "20260006", "20260007"];
       for (var dl = 0; dl < demoLoteIds.length; dl++) {
         var dlId = demoLoteIds[dl];
         var seedLote = seed.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === dlId; });
@@ -491,6 +497,8 @@
       ui.venta.cotizacionFirma = "";
       ui.venta.cotizacionInvalida = false;
       ui.venta.comprobanteSeleccionado = null;
+      ui.venta.servicioIncompatibleMsg = "";
+      ui.venta.registroEquipo = { abierto: false, cod_familia: "LAP1", modelo: "" };
       ui.misServicios.ticketSeleccionado = null;
       ui.misServicios.comprobanteSeleccionado = null;
       ui.consulta.modo = "documento";
@@ -542,6 +550,8 @@
     ui.venta.cotizacionFirma = "";
     ui.venta.cotizacionInvalida = false;
     ui.venta.comprobanteSeleccionado = null;
+    ui.venta.servicioIncompatibleMsg = "";
+    ui.venta.registroEquipo = { abierto: false, cod_familia: "LAP1", modelo: "" };
     ui.misServicios.ticketSeleccionado = null;
     ui.misServicios.comprobanteSeleccionado = null;
     showToast("", "info");
@@ -661,6 +671,8 @@
     ui.venta.cotizacionFirma = "";
     ui.venta.cotizacionInvalida = false;
     ui.venta.comprobanteSeleccionado = null;
+    ui.venta.servicioIncompatibleMsg = "";
+    ui.venta.registroEquipo = { abierto: false, cod_familia: "LAP1", modelo: "" };
     ui.misServicios.ticketSeleccionado = null;
     ui.misServicios.comprobanteSeleccionado = null;
     ui.taller.ticketActivo = "1000000107";
@@ -1025,11 +1037,13 @@
   function validateDocument(tipoDoc, codCliente) {
     var doc = String(codCliente || "").trim();
     if (tipoDoc === "01") {
-      if (!/^\d{8}$/.test(doc)) return "Para tipo_doc 01 (DNI), el documento debe tener exactamente 8 dígitos numéricos.";
+      if (!/^\d{8}$/.test(doc)) return "Para DNI, el número de documento debe tener exactamente 8 dígitos numéricos.";
     } else if (tipoDoc === "06") {
-      if (!/^\d{11}$/.test(doc)) return "Para tipo_doc 06 (RUC), el documento debe tener exactamente 11 dígitos numéricos.";
+      if (!/^\d{11}$/.test(doc)) return "Para RUC, el número de documento debe tener exactamente 11 dígitos numéricos.";
+    } else if (tipoDoc === "04") {
+      if (!/^[A-Z0-9]{9,12}$/i.test(doc)) return "Para Carné de extranjería, el número de documento debe tener entre 9 y 12 caracteres alfanuméricos.";
     } else {
-      return "Tipo de documento no válido. Usa 01 (DNI) o 06 (RUC).";
+      return "Tipo de documento no válido. Elige DNI, RUC o Carné de extranjería.";
     }
     return null;
   }
@@ -1428,6 +1442,82 @@
   // Cotización, Reserva, Pago y Anulación online
   // ============================================================================
 
+  function findAnyAssetBySerial(draft, nroSerie) {
+    var serie = String(nroSerie || "").trim().toUpperCase();
+    if (!serie || !Array.isArray(draft && draft.MAESTRA_ACTIVOS)) return null;
+    return draft.MAESTRA_ACTIVOS.find(function (a) {
+      return a.estado !== "I" && String(a.nro_serie || "").toUpperCase() === serie;
+    }) || null;
+  }
+
+  function registerClientAsset(params) {
+    var p = params || {};
+    var serie = String(p.nro_serie || "").trim().toUpperCase();
+    var codFamilia = String(p.cod_familia || "").trim().toUpperCase();
+    var modelo = String(p.modelo || "").trim();
+
+    if (!/^[A-Z0-9-]{3,20}$/.test(serie)) {
+      return { ok: false, error: "Ingresa un número de serie válido (entre 3 y 20 caracteres alfanuméricos o guiones)." };
+    }
+
+    var ownerTipo = (currentSession && currentSession.role === "cliente")
+      ? currentSession.tipo_doc
+      : String(p.tipo_doc || "01").trim();
+    var ownerCli = (currentSession && currentSession.role === "cliente")
+      ? currentSession.cod_cliente
+      : String(p.cod_cliente || "").trim();
+
+    if (!ownerTipo || !ownerCli) {
+      return { ok: false, error: "No se identificó la cuenta propietaria para registrar el equipo." };
+    }
+
+    return commitTransaction(function (draft) {
+      var fam = (draft.CATALOGO_FAMILIAS || []).find(function (f) {
+        return f.cod_familia === codFamilia && f.estado !== "I";
+      });
+      if (!fam) {
+        return { ok: false, error: "Selecciona una categoría de equipo válida." };
+      }
+
+      var existing = findAnyAssetBySerial(draft, serie);
+      if (existing) {
+        if (existing.tipo_doc === ownerTipo && existing.cod_cliente === ownerCli) {
+          return { ok: false, error: "El equipo " + serie + " ya está registrado en tu cuenta." };
+        }
+        return { ok: false, error: "Este número de serie ya está registrado en otra cuenta." };
+      }
+
+      var lastMovMap = getLastTicketMovementMap(draft);
+      var foreignMov = Object.keys(lastMovMap).some(function (k) {
+        var m = lastMovMap[k];
+        return m && m.estado_trx !== "A" && String(m.nro_serie || "").toUpperCase() === serie &&
+          (m.tipo_doc !== ownerTipo || m.cod_cliente !== ownerCli);
+      });
+      if (foreignMov) {
+        return { ok: false, error: "Este número de serie ya tiene un turno vigente en otra cuenta." };
+      }
+
+      var nuevoActivo = {
+        nro_serie: serie,
+        cod_familia: fam.cod_familia,
+        tipo_doc: ownerTipo,
+        cod_cliente: ownerCli,
+        modelo: modelo || (fam.nom_familia + " · " + serie),
+        metrica_acum: 0,
+        unidad_metrica: "HORAS",
+        tot_mto_realiz: 0,
+        tot_mto_pend: 0,
+        tot_fallas_hist: 0,
+        fec_ult_mto: "",
+        ult_cod_cta_mto: "",
+        estado: "A",
+        origen: "DEMO"
+      };
+      draft.MAESTRA_ACTIVOS.push(nuevoActivo);
+      return { ok: true, activo: clone(nuevoActivo) };
+    });
+  }
+
   function isClientOwnedAsset(draft, tipoDoc, codCliente, nroSerie) {
     var tDoc = String(tipoDoc || "").trim();
     var cCli = String(codCliente || "").trim();
@@ -1455,46 +1545,56 @@
     var nroSerie = String(params.nro_serie || "").trim().toUpperCase();
     var codFamilia = String(params.cod_familia || "CEL").trim().toUpperCase();
 
-    if (currentSession && currentSession.role === "cliente") {
-      if (tipoDoc !== currentSession.tipo_doc || codCliente !== currentSession.cod_cliente) {
-        return { ok: false, error: "Acceso restringido: solo puedes cotizar servicios para tu cuenta (" + currentSession.tipo_doc + "-" + currentSession.cod_cliente + ")." };
-      }
-      if (!isClientOwnedAsset(state, currentSession.tipo_doc, currentSession.cod_cliente, nroSerie)) {
-        return { ok: false, error: "Acceso restringido: solo puedes cotizar equipos registrados en tu cuenta." };
-      }
-    }
-
     var docErr = validateDocument(tipoDoc, codCliente);
     if (docErr) return { ok: false, error: docErr };
     if (!/^\d{8}$/.test(fechaDeseada)) {
       return { ok: false, error: "La fecha deseada debe tener formato DD/MM/AAAA o AAAAMMDD." };
     }
 
-    var clientInfo = getClientRegisteredAssets(state, tipoDoc, codCliente);
+    var isClienteSession = !!(currentSession && currentSession.role === "cliente");
+    var ownerTipo = isClienteSession ? currentSession.tipo_doc : tipoDoc;
+    var ownerCli = isClienteSession ? currentSession.cod_cliente : codCliente;
+
+    var clientInfo = getClientRegisteredAssets(state, ownerTipo, ownerCli);
     var clienteExistente = clientInfo.cliente;
     var esFiel = clientInfo.esFiel;
     var activosCliente = clientInfo.activos;
 
+    if (!nroSerie) {
+      return { ok: false, error: "Debes seleccionar o ingresar el número de serie del equipo para cotizar." };
+    }
+
+    var assetAny = findAnyAssetBySerial(state, nroSerie);
+    if (assetAny && (assetAny.tipo_doc !== ownerTipo || assetAny.cod_cliente !== ownerCli)) {
+      return { ok: false, error: "Acceso restringido: el número de serie " + nroSerie + " pertenece a otra cuenta." };
+    }
+    var lastMovQuoteMap = getLastTicketMovementMap(state);
+    var movAjeno = Object.keys(lastMovQuoteMap).some(function (k) {
+      var m = lastMovQuoteMap[k];
+      return m && m.estado_trx !== "A" && String(m.nro_serie || "").toUpperCase() === nroSerie &&
+        (m.tipo_doc !== ownerTipo || m.cod_cliente !== ownerCli);
+    });
+    if (movAjeno) {
+      return { ok: false, error: "Acceso restringido: el número de serie " + nroSerie + " pertenece a otra cuenta." };
+    }
+
     var serieElegida = nroSerie;
     var familiaElegida = codFamilia || "CEL";
-    var activoSeleccionado = null;
-    if (esFiel && activosCliente.length > 0) {
-      activoSeleccionado = activosCliente.find(function (a) { return a.nro_serie === serieElegida; }) || null;
-      if (!activoSeleccionado && !serieElegida) {
-        activoSeleccionado = activosCliente[0];
-      }
-      if (activoSeleccionado) {
-        serieElegida = activoSeleccionado.nro_serie;
-        familiaElegida = activoSeleccionado.cod_familia;
-      }
-    }
-    if (!serieElegida) {
-      return { ok: false, error: "Debes seleccionar o ingresar el número de serie del equipo para cotizar." };
+    var activoSeleccionado = activosCliente.find(function (a) { return String(a.nro_serie || "").toUpperCase() === serieElegida; }) || null;
+
+    if (activoSeleccionado) {
+      serieElegida = activoSeleccionado.nro_serie;
+      familiaElegida = activoSeleccionado.cod_familia;
+    } else if (isClienteSession) {
+      return {
+        ok: false,
+        error: "El equipo " + serieElegida + " aún no está registrado. Usa «Registrar equipo» para guardar su categoría antes de cotizar."
+      };
     }
 
     var reglaPrev = state.CATALOGO_REGLAS.find(function (r) { return r.cod_regla === "RGL-PREV"; });
     var recomendaciones = [];
-    if (esFiel && activoSeleccionado && reglaPrev) {
+    if (esFiel && activoSeleccionado && reglaPrev && activoSeleccionado.cod_familia === "CEL") {
       var evalPrev = evaluateSensorRule(reglaPrev, activoSeleccionado.metrica_acum);
       if (evalPrev.cumple) {
         recomendaciones.push({
@@ -1507,32 +1607,35 @@
       }
     }
 
+    if (!codServ) {
+      return { ok: false, error: "Selecciona un servicio compatible con la categoría del equipo." };
+    }
     var servicio = getServiceByCode(state, codServ);
     if (!servicio) return { ok: false, error: "Servicio no encontrado en el catálogo." };
     if (servicio.estado !== "A") {
-      return { ok: false, error: "El servicio " + servicio.cod_serv + " está dado de baja lógica (I) y no admite nuevas cotizaciones." };
+      return { ok: false, error: "El servicio " + servicio.cod_serv + " está inactivo y no admite nuevas cotizaciones." };
     }
     if (servicio.cod_familia && familiaElegida && servicio.cod_familia !== familiaElegida) {
       return {
         ok: false,
-        error: "Servicio incompatible: " + servicio.cod_serv + " pertenece a " + getFamilyLabel(state, servicio.cod_familia) + " y el equipo seleccionado corresponde a " + getFamilyLabel(state, familiaElegida) + "."
+        error: "El servicio elegido no corresponde a la categoría " + getFamilyName(state, familiaElegida) + ". Elige un servicio compatible."
       };
     }
 
     var lotesExactos = state.MAESTRA_LOTE_TICKETS.filter(function (l) {
-      return l.cod_serv === servicio.cod_serv && l.fecha === fechaDeseada && l.tot_disp > 0;
-    });
-    var lotesAlternativos = state.MAESTRA_LOTE_TICKETS.filter(function (l) {
-      return l.cod_serv === servicio.cod_serv && l.fecha !== fechaDeseada && l.tot_disp > 0;
+      if (l.cod_serv !== servicio.cod_serv || l.fecha !== fechaDeseada || l.tot_disp <= 0) return false;
+      return state.MAESTRA_TICKETS.some(function (t) {
+        return t.cod_lote === l.cod_lote && t.estado_ticket === "D";
+      });
     });
 
-    var lotesConTickets = (lotesExactos.length > 0 ? lotesExactos : lotesAlternativos).map(function (lote) {
+    var lotesConTickets = lotesExactos.map(function (lote) {
       var ticketsDisp = state.MAESTRA_TICKETS.filter(function (t) {
         return t.cod_lote === lote.cod_lote && t.estado_ticket === "D";
       });
       return {
         lote: lote,
-        coincide_fecha: lote.fecha === fechaDeseada,
+        coincide_fecha: true,
         tickets_disponibles: ticketsDisp
       };
     });
@@ -1552,11 +1655,13 @@
       cotizacion: {
         tipo_doc: tipoDoc,
         cod_cliente: codCliente,
+        owner_tipo_doc: ownerTipo,
+        owner_cod_cliente: ownerCli,
         categoria: esFiel ? "F" : "N",
         cliente_registrado: !!clienteExistente,
         cliente: clienteExistente || {
-          tipo_doc: tipoDoc,
-          cod_cliente: codCliente,
+          tipo_doc: ownerTipo,
+          cod_cliente: ownerCli,
           razon_nombre: "Cliente nuevo / sin registro previo",
           cat_cliente: "N",
           monto_total_actual: 0,
@@ -1572,7 +1677,7 @@
         cod_familia: familiaElegida,
         fecha_deseada: fechaDeseada,
         servicio: servicio,
-        coincidencia_exacta: lotesExactos.length > 0,
+        coincidencia_exacta: lotesConTickets.length > 0,
         lotes_disponibles: lotesConTickets,
         firma: firma
       }
@@ -1585,37 +1690,48 @@
     var tipoDoc = String(params.tipo_doc || "01").trim();
     var codCliente = String(params.cod_cliente || "").trim();
     var nroSerie = String(params.nro_serie || "").trim().toUpperCase();
-
-    if (currentSession && currentSession.role === "cliente") {
-      if (tipoDoc !== currentSession.tipo_doc || codCliente !== currentSession.cod_cliente) {
-        return { ok: false, error: "Acceso restringido: no puedes reservar para otro cliente." };
-      }
-      if (!isClientOwnedAsset(state, currentSession.tipo_doc, currentSession.cod_cliente, nroSerie)) {
-        return { ok: false, error: "Acceso restringido: el equipo " + nroSerie + " no pertenece a tu cuenta." };
-      }
-    }
+    var fechaDeseadaParam = normalizeDateInput(params.fecha_deseada || "");
+    var codServParam = String(params.cod_serv || "").trim();
 
     var docErr = validateDocument(tipoDoc, codCliente);
     if (docErr) return { ok: false, error: docErr };
-    if (!nroSerie) return { ok: false, error: "Debes indicar el nro_serie del equipo para reservar." };
+    if (!nroSerie) return { ok: false, error: "Debes indicar el número de serie del equipo para reservar." };
+
+    var isClienteSession = !!(currentSession && currentSession.role === "cliente");
+    var ownerTipo = isClienteSession ? currentSession.tipo_doc : tipoDoc;
+    var ownerCli = isClienteSession ? currentSession.cod_cliente : codCliente;
+
+    if (isClienteSession && !isClientOwnedAsset(state, ownerTipo, ownerCli, nroSerie)) {
+      return { ok: false, error: "Acceso restringido: el equipo " + nroSerie + " no está registrado en tu cuenta." };
+    }
 
     return commitTransaction(function (draft) {
       var filaLibre = getNextFreeCorrelative(draft, codCanal);
       if (!filaLibre) {
         return {
           ok: false,
-          error: "Se agotaron los correlativos libres disponibles en bitácora. Operación sin aplicar."
+          error: "No hay correlativos libres disponibles para registrar la reserva."
         };
       }
 
       var lote = draft.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === codLote; });
-      if (!lote) return { ok: false, error: "Lote " + codLote + " no encontrado." };
-      if (lote.tot_disp <= 0) return { ok: false, error: "El lote " + codLote + " no tiene disponibilidad." };
+      if (!lote) return { ok: false, error: "El turno seleccionado ya no está disponible. Vuelve a cotizar." };
+      if (fechaDeseadaParam && lote.fecha !== fechaDeseadaParam) {
+        return { ok: false, error: "El horario elegido no corresponde a la fecha deseada. Vuelve a cotizar." };
+      }
+      if (codServParam && lote.cod_serv !== codServParam) {
+        return { ok: false, error: "El horario elegido no corresponde al servicio seleccionado. Vuelve a cotizar." };
+      }
+      if (lote.tot_disp <= 0) {
+        return { ok: false, error: "El horario seleccionado ya no tiene cupos disponibles. Vuelve a cotizar para verificar turnos." };
+      }
 
       var ticket = draft.MAESTRA_TICKETS.find(function (t) {
         return t.cod_lote === codLote && t.estado_ticket === "D";
       });
-      if (!ticket) return { ok: false, error: "No existen tickets en estado D en el lote " + codLote + "." };
+      if (!ticket) {
+        return { ok: false, error: "El horario seleccionado ya no está disponible. Vuelve a cotizar para verificar turnos." };
+      }
 
       var srv = getServiceByCode(draft, lote.cod_serv);
       var tarifa = srv ? srv.tarifa : 0;
@@ -1629,8 +1745,10 @@
       if (lote.tot_disp === 0) lote.estado_lote = "G";
 
       filaLibre.cod_venta = codVenta;
-      filaLibre.tipo_doc = tipoDoc;
-      filaLibre.cod_cliente = codCliente;
+      filaLibre.tipo_doc = ownerTipo;
+      filaLibre.cod_cliente = ownerCli;
+      filaLibre.doc_operacion_tipo = tipoDoc;
+      filaLibre.doc_operacion_nro = codCliente;
       filaLibre.cod_lote = lote.cod_lote;
       filaLibre.cod_ticket = ticket.cod_ticket;
       filaLibre.nro_serie = nroSerie;
@@ -3774,26 +3892,33 @@
     if (!body) return;
     var v = ui.venta;
     var isCliente = !!(currentSession && currentSession.role === "cliente");
-    if (isCliente) {
-      v.tipo_doc = currentSession.tipo_doc;
-      v.cod_cliente = currentSession.cod_cliente;
+    var ownerTipo = isCliente ? currentSession.tipo_doc : v.tipo_doc;
+    var ownerCli = isCliente ? currentSession.cod_cliente : v.cod_cliente;
+
+    var clienteInfoVenta = getClientRegisteredAssets(state, ownerTipo, ownerCli);
+    var ownAssets = clienteInfoVenta.activos || [];
+    var serieActual = String(v.nro_serie || "").trim().toUpperCase();
+    var assetAny = serieActual ? findAnyAssetBySerial(state, serieActual) : null;
+    var activoMatch = ownAssets.find(function (a) { return String(a.nro_serie || "").toUpperCase() === serieActual; }) || null;
+    var esSerieAjena = !!(assetAny && !activoMatch);
+    var esSerieNueva = !!(serieActual && !activoMatch && !esSerieAjena);
+
+    if (activoMatch && activoMatch.cod_familia) {
+      if (v.cod_familia !== activoMatch.cod_familia) {
+        var srvPrev = v.cod_serv ? getServiceByCode(state, v.cod_serv) : null;
+        v.cod_familia = activoMatch.cod_familia;
+        if (srvPrev && srvPrev.cod_familia !== v.cod_familia) {
+          v.cod_serv = "";
+          v.servicioIncompatibleMsg = "La categoría del equipo es " + getFamilyName(state, v.cod_familia) + ". El servicio anterior ya no es compatible; elige uno nuevo.";
+        }
+      }
+      v.registroEquipo.abierto = false;
+    } else if (esSerieNueva || esSerieAjena || !serieActual) {
+      v.cod_familia = "";
     }
 
     if (v.cotizacion) {
       v.cotizacionInvalida = buildQuoteSignature(v) !== v.cotizacionFirma;
-    }
-
-    var clienteInfoVenta = getClientRegisteredAssets(state, v.tipo_doc, v.cod_cliente);
-    var tieneSelectorEquipos = clienteInfoVenta.esFiel && clienteInfoVenta.activos.length > 0;
-    if (tieneSelectorEquipos) {
-      var activoElegidoVenta = clienteInfoVenta.activos.find(function (a) { return a.nro_serie === v.nro_serie; });
-      if (!activoElegidoVenta) {
-        activoElegidoVenta = clienteInfoVenta.activos[0];
-        v.nro_serie = activoElegidoVenta.nro_serie;
-      }
-      if (activoElegidoVenta.cod_familia) {
-        v.cod_familia = activoElegidoVenta.cod_familia;
-      }
     }
 
     var lastMovMapVenta = getLastTicketMovementMap(state);
@@ -3801,7 +3926,7 @@
       if (t.estado_ticket !== "R" && t.estado_ticket !== "V") return false;
       if (isCliente) {
         var commChk = getTicketCommercialInfo(state, t.cod_lote, t.cod_ticket, lastMovMapVenta);
-        return commChk.activo && commChk.tipo_doc === v.tipo_doc && commChk.cod_cliente === v.cod_cliente;
+        return commChk.activo && commChk.tipo_doc === ownerTipo && commChk.cod_cliente === ownerCli;
       }
       return true;
     }).map(function (t) {
@@ -3822,11 +3947,11 @@
 
       var equipoDetalleHtml = esc(q.nro_serie) +
         (q.activo_seleccionado && q.activo_seleccionado.modelo
-          ? ' <span class="subtle">(' + esc(q.activo_seleccionado.modelo + " · " + q.cod_familia) + ')</span>'
-          : ' <span class="subtle">(' + esc(q.cod_familia) + ')</span>');
+          ? ' <span class="subtle">(' + esc(q.activo_seleccionado.modelo + " · " + getFamilyName(state, q.cod_familia)) + ')</span>'
+          : ' <span class="subtle">(' + esc(getFamilyName(state, q.cod_familia)) + ')</span>');
 
       var lotesDispHtml = q.lotes_disponibles.length === 0
-        ? '<div class="empty-state">No hay horarios disponibles para este servicio en este momento.</div>'
+        ? '<div class="callout callout-warn" id="venta-sin-horarios" style="margin-bottom:0">No hay horarios disponibles para esta fecha. Elige otra fecha para volver a cotizar</div>'
         : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>Lote</th><th>Fecha</th><th>Horario</th><th class="num">Cupos disponibles</th><th>Disponibilidad</th><th>Acción</th></tr></thead><tbody>' +
           q.lotes_disponibles.map(function (item) {
             var l = item.lote;
@@ -3836,7 +3961,7 @@
               '<td class="mono">' + esc(formatDateDisplay(l.fecha)) + '</td>' +
               '<td class="mono">' + formatHourRangeDisplay(l.hora_inicio, l.hora_fin) + '</td>' +
               '<td class="num strong">' + l.tot_disp + '</td>' +
-              '<td>' + (item.coincide_fecha ? '<span class="badge badge-ok">Fecha deseada</span>' : '<span class="badge badge-info">Alternativa disponible</span>') + '</td>' +
+              '<td><span class="badge badge-ok">Fecha deseada</span></td>' +
               '<td><button type="button" class="btn btn-primary btn-sm btn-reservar-lote" data-lote="' + esc(l.cod_lote) + '"' + (v.cotizacionInvalida ? ' disabled' : '') + '>Reservar turno</button></td>' +
               '</tr>'
             );
@@ -3850,11 +3975,12 @@
         '</div>' +
         '<div class="card-body">' +
         '<div id="venta-cot-invalid-banner" class="callout callout-danger" style="display:' + (v.cotizacionInvalida ? "block" : "none") + '">' +
-        '<strong>Cotización desactualizada:</strong> cambiaste el equipo, servicio o fecha. Vuelve a hacer clic en <strong>Cotizar</strong> para habilitar la reserva.' +
+        '<strong>Cotización desactualizada:</strong> cambiaste el documento, la fecha, el equipo o el servicio. Vuelve a hacer clic en <strong>Cotizar</strong> para habilitar la reserva.' +
         '</div>' +
         recHtml +
         '<div class="kv-grid" style="margin-bottom:10px">' +
         '<div class="kv-item"><span class="kv-label">Número de serie</span><span class="kv-val mono strong">' + equipoDetalleHtml + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Categoría del equipo</span><span class="kv-val">' + esc(getFamilyName(state, q.cod_familia)) + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">Servicio</span><span class="kv-val">' + esc(q.servicio.desc_serv) + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">Tarifa</span><span class="kv-val mono strong">' + esc(formatMoney(q.servicio.tarifa)) + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">Duración estimada</span><span class="kv-val mono strong">' + q.servicio.duracion_min + ' min</span></div>' +
@@ -3864,7 +3990,7 @@
         '</div></div>';
     }
 
-    var historialComprobantes = getClientPaymentReceipts(v.tipo_doc, v.cod_cliente);
+    var historialComprobantes = getClientPaymentReceipts(ownerTipo, ownerCli);
     var comprobanteActivoObj = null;
     if (v.comprobanteSeleccionado) {
       var resCompSel = getPaymentReceipt(v.comprobanteSeleccionado);
@@ -3873,16 +3999,78 @@
     }
     var compHtml = comprobanteActivoObj ? renderReceiptBoxHtml(comprobanteActivoObj, "btn-cerrar-comp-venta") : "";
 
-    var ventaFamilias = getCatalogFamilyOptions(state, state.CATALOGO_SERVICIOS);
-    if (!v.cod_familia && ventaFamilias.length > 0) {
-      v.cod_familia = ventaFamilias[0].cod_familia;
+    var familiasActivas = (state.CATALOGO_FAMILIAS || []).filter(function (f) { return f.estado !== "I"; });
+    if (familiasActivas.length > 0 && !familiasActivas.some(function (f) { return f.cod_familia === v.registroEquipo.cod_familia; })) {
+      v.registroEquipo.cod_familia = familiasActivas[0].cod_familia;
     }
-    var ventaServiciosFiltrados = state.CATALOGO_SERVICIOS.filter(function (s) {
-      return s.estado === "A" && (!v.cod_familia || s.cod_familia === v.cod_familia);
-    });
-    if (!ventaServiciosFiltrados.some(function (s) { return s.cod_serv === v.cod_serv; })) {
-      v.cod_serv = ventaServiciosFiltrados.length > 0 ? ventaServiciosFiltrados[0].cod_serv : "";
+
+    var ventaServiciosFiltrados = v.cod_familia
+      ? state.CATALOGO_SERVICIOS.filter(function (s) { return s.estado === "A" && s.cod_familia === v.cod_familia; })
+      : [];
+    if (v.cod_serv && !ventaServiciosFiltrados.some(function (s) { return s.cod_serv === v.cod_serv; })) {
+      v.cod_serv = "";
     }
+
+    var categoriaDisplay = activoMatch
+      ? getFamilyName(state, activoMatch.cod_familia)
+      : esSerieAjena
+        ? "Equipo registrado en otra cuenta"
+        : serieActual
+          ? "Sin registrar"
+          : "Ingresa o elige una serie";
+
+    var docPlaceholder = v.tipo_doc === "06"
+      ? "Ej. 20548791234"
+      : v.tipo_doc === "04"
+        ? "Ej. CE00991122"
+        : "Ej. 45892134";
+
+    var datalistHtml = '<datalist id="venta-series-list">' +
+      ownAssets.map(function (a) {
+        return '<option value="' + esc(a.nro_serie) + '">' + esc((a.modelo ? a.modelo + " · " : "") + getFamilyName(state, a.cod_familia)) + '</option>';
+      }).join("") +
+      '</datalist>';
+
+    var chipsEquiposHtml = ownAssets.length > 0
+      ? '<div class="chip-row"><span class="subtle">Mis equipos registrados:</span>' +
+        ownAssets.map(function (a) {
+          var isAct = String(a.nro_serie || "").toUpperCase() === serieActual;
+          return '<button type="button" class="btn btn-sm btn-pick-serie' + (isAct ? ' btn-primary' : '') + '" data-serie="' + esc(a.nro_serie) + '">' + esc(a.nro_serie + " · " + getFamilyName(state, a.cod_familia)) + '</button>';
+        }).join("") +
+        '</div>'
+      : '';
+
+    var registroNoticeHtml = "";
+    if (esSerieAjena) {
+      registroNoticeHtml = '<div class="callout callout-danger" style="margin-top:10px;margin-bottom:0">Este número de serie pertenece a otra cuenta. Ingresa uno de tus equipos o registra una serie propia nueva.</div>';
+    } else if (esSerieNueva) {
+      registroNoticeHtml =
+        '<div id="venta-unregistered-notice" class="callout callout-info" style="margin-top:10px;margin-bottom:0">' +
+        '<div class="btn-row" style="justify-content:space-between">' +
+        '<span>El equipo <strong class="mono">' + esc(serieActual) + '</strong> aún no está registrado en tu cuenta.</span>' +
+        '<button type="button" id="btn-abrir-registro-equipo" class="btn btn-primary btn-sm">Registrar equipo</button>' +
+        '</div></div>' +
+        (v.registroEquipo.abierto
+          ? '<div id="venta-registro-equipo-box" class="inline-register-box">' +
+            '<h4>Registrar equipo <span class="mono">' + esc(serieActual) + '</span></h4>' +
+            '<div class="form-grid">' +
+            '<div class="field"><label for="reg-equipo-familia">Categoría del equipo</label><select id="reg-equipo-familia">' +
+            familiasActivas.map(function (f) {
+              return '<option value="' + esc(f.cod_familia) + '"' + (v.registroEquipo.cod_familia === f.cod_familia ? ' selected' : '') + '>' + esc(f.nom_familia) + '</option>';
+            }).join("") +
+            '</select></div>' +
+            '<div class="field"><label for="reg-equipo-modelo">Modelo / referencia (opcional)</label><input id="reg-equipo-modelo" type="text" placeholder="Ej. Laptop 15&quot; o Tablet" value="' + esc(v.registroEquipo.modelo) + '"></div>' +
+            '</div>' +
+            '<div class="btn-row" style="margin-top:10px">' +
+            '<button type="button" id="btn-guardar-equipo" class="btn btn-primary btn-sm">Guardar equipo</button>' +
+            '<button type="button" id="btn-cancelar-registro-equipo" class="btn btn-sm">Cancelar</button>' +
+            '</div></div>'
+          : '');
+    }
+
+    var incompatibleHtml = v.servicioIncompatibleMsg
+      ? '<div id="venta-servicio-incompatible" class="callout callout-warn" style="margin-top:10px;margin-bottom:0">' + esc(v.servicioIncompatibleMsg) + '</div>'
+      : '';
 
     var historialCompCardHtml =
       '<div class="card" id="venta-historial-comprobantes">' +
@@ -3916,35 +4104,31 @@
       '<div class="card">' +
       '<div class="card-header"><h3 class="card-title">Cotización y reserva</h3>' +
       '<div class="btn-row">' +
-      '<span class="counter-chip">' + esc((currentSession && currentSession.displayName ? currentSession.displayName + " · " : "") + "DNI " + v.cod_cliente) + '</span>' +
+      '<span class="counter-chip">' + esc((currentSession && currentSession.displayName ? "Cuenta: " + currentSession.displayName : "")) + '</span>' +
       '</div></div>' +
       '<div class="card-body">' +
-      '<div class="form-grid">' +
-      '<div class="field"><label>Tipo de documento</label><select id="venta-tipodoc"' + (isCliente ? " disabled" : "") + '><option value="01"' + (v.tipo_doc === "01" ? " selected" : "") + '>DNI</option><option value="06"' + (v.tipo_doc === "06" ? " selected" : "") + '>RUC</option></select></div>' +
-      '<div class="field"><label>Documento</label><input id="venta-cliente" class="mono" type="text" value="' + esc(v.cod_cliente) + '"' + (isCliente ? " disabled readonly" : "") + '></div>' +
-      '<div class="field"><label>Fecha deseada</label><input id="venta-fecha" class="mono" type="text" maxlength="10" value="' + esc(formatDateDisplay(v.fecha_deseada)) + '"></div>' +
-      '<div class="field"><label>Servicio</label><select id="venta-serv">' +
+      '<div class="form-grid" id="venta-form-grid">' +
+      '<div class="field"><label for="venta-tipodoc">Tipo de documento</label><select id="venta-tipodoc">' +
+      '<option value="01"' + (v.tipo_doc === "01" ? " selected" : "") + '>DNI</option>' +
+      '<option value="06"' + (v.tipo_doc === "06" ? " selected" : "") + '>RUC</option>' +
+      '<option value="04"' + (v.tipo_doc === "04" ? " selected" : "") + '>Carné de extranjería</option>' +
+      '</select></div>' +
+      '<div class="field"><label for="venta-cliente">Número de documento</label><input id="venta-cliente" class="mono" type="text" placeholder="' + esc(docPlaceholder) + '" value="' + esc(v.cod_cliente) + '"></div>' +
+      '<div class="field"><label for="venta-fecha">Fecha deseada</label><input id="venta-fecha" class="mono" type="text" maxlength="10" value="' + esc(formatDateDisplay(v.fecha_deseada)) + '"></div>' +
+      '<div class="field"><label for="venta-serie">Número de serie</label><input id="venta-serie" class="mono" type="text" list="venta-series-list" placeholder="Ej. CEL001 o LAP001" value="' + esc(v.nro_serie) + '">' + datalistHtml + '</div>' +
+      '<div class="field"><label>Categoría del equipo</label><div id="venta-familia-text" class="readonly-field-box' + (activoMatch ? '' : ' muted') + '">' + esc(categoriaDisplay) + '</div></div>' +
+      '<div class="field"><label for="venta-serv">Servicio</label><select id="venta-serv"' + (ventaServiciosFiltrados.length === 0 ? ' disabled' : '') + '>' +
       (ventaServiciosFiltrados.length > 0
-        ? ventaServiciosFiltrados.map(function (s) {
-          return '<option value="' + esc(s.cod_serv) + '"' + (v.cod_serv === s.cod_serv ? " selected" : "") + '>' + esc(s.desc_serv + " (" + s.cod_serv + ")") + '</option>';
-        }).join("")
-        : '<option value="">Sin servicios activos para esta familia</option>') +
-      '</select></div>' +
-      '<div class="field"><label>' + (tieneSelectorEquipos ? 'Número de serie (mis equipos)' : 'Número de serie') + '</label>' +
-      (tieneSelectorEquipos
-        ? '<select id="venta-serie" class="mono">' +
-          clienteInfoVenta.activos.map(function (a) {
-            return '<option value="' + esc(a.nro_serie) + '"' + (v.nro_serie === a.nro_serie ? " selected" : "") + '>' + esc(a.nro_serie + (a.modelo ? " · " + a.modelo : "")) + '</option>';
-          }).join("") +
-          '</select>'
-        : '<input id="venta-serie" class="mono" type="text" placeholder="Ej. CEL900" value="' + esc(v.nro_serie) + '">') +
-      '</div>' +
-      '<div class="field"><label>Categoría de equipo</label><select id="venta-familia"' + (isCliente && tieneSelectorEquipos ? " disabled" : "") + '>' +
-      ventaFamilias.map(function (opt) {
-        return '<option value="' + esc(opt.cod_familia) + '"' + (v.cod_familia === opt.cod_familia ? " selected" : "") + '>' + esc(opt.nom_familia || opt.label) + '</option>';
-      }).join("") +
+        ? '<option value=""' + (!v.cod_serv ? ' selected' : '') + '>— Selecciona un servicio —</option>' +
+          ventaServiciosFiltrados.map(function (s) {
+            return '<option value="' + esc(s.cod_serv) + '"' + (v.cod_serv === s.cod_serv ? " selected" : "") + '>' + esc(s.desc_serv + " (" + formatMoney(s.tarifa) + ")") + '</option>';
+          }).join("")
+        : '<option value="">Registra o elige un equipo primero</option>') +
       '</select></div>' +
       '</div>' +
+      chipsEquiposHtml +
+      registroNoticeHtml +
+      incompatibleHtml +
       '<div class="btn-row" style="margin-top:12px">' +
       '<button type="button" id="btn-cotizar" class="btn btn-primary">Cotizar</button>' +
       '</div>' +
@@ -3987,106 +4171,176 @@
       '</div></div>' +
       historialCompCardHtml;
 
-    var renderedClientKey = v.tipo_doc + "|" + v.cod_cliente;
-    var renderedWasSelector = tieneSelectorEquipos;
+    var elTipoInit = document.getElementById("venta-tipodoc");
+    var elCliInit = document.getElementById("venta-cliente");
+    var elFechaInit = document.getElementById("venta-fecha");
+    var elSerieInit = document.getElementById("venta-serie");
+    var elServInit = document.getElementById("venta-serv");
+    if (elTipoInit) elTipoInit.value = v.tipo_doc;
+    if (elCliInit) elCliInit.value = v.cod_cliente;
+    if (elFechaInit) elFechaInit.value = formatDateDisplay(v.fecha_deseada);
+    if (elSerieInit) elSerieInit.value = v.nro_serie;
+    if (elServInit) elServInit.value = v.cod_serv;
 
-    function onQuoteFieldChange() {
-      if (!isCliente) {
-        ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
-        ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
-      }
-      ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
-      ui.venta.cod_serv = document.getElementById("venta-serv").value;
-      ui.venta.nro_serie = document.getElementById("venta-serie").value.trim().toUpperCase();
-      ui.venta.cod_familia = document.getElementById("venta-familia").value;
-      invalidateQuoteStrict();
+    function syncFieldsFromDom() {
+      var elTipo = document.getElementById("venta-tipodoc");
+      var elCli = document.getElementById("venta-cliente");
+      var elFecha = document.getElementById("venta-fecha");
+      var elSerie = document.getElementById("venta-serie");
+      var elServ = document.getElementById("venta-serv");
+      if (elTipo) ui.venta.tipo_doc = elTipo.value;
+      if (elCli) ui.venta.cod_cliente = elCli.value.trim();
+      if (elFecha) ui.venta.fecha_deseada = normalizeDateInput(elFecha.value);
+      if (elSerie) ui.venta.nro_serie = elSerie.value.trim().toUpperCase();
+      if (elServ) ui.venta.cod_serv = elServ.value;
     }
 
-    function onClientIdentityChange(restoreClientFocus, cursorPos) {
-      if (isCliente) return;
-      ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
-      ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
-      ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
-      ui.venta.cod_serv = document.getElementById("venta-serv").value;
-      ui.venta.cod_familia = document.getElementById("venta-familia").value;
+    function applySeriesTransition(nextSerieRaw, preserveFocus, cursorPos) {
+      var prevFamilia = ui.venta.cod_familia;
+      var prevWasNew = esSerieNueva;
+      var prevWasForeign = esSerieAjena;
+      var nextSerie = String(nextSerieRaw || "").trim().toUpperCase();
+      ui.venta.nro_serie = nextSerie;
+
+      var nextAsset = nextSerie
+        ? ownAssets.find(function (a) { return String(a.nro_serie || "").toUpperCase() === nextSerie; })
+        : null;
+      var nextAny = nextSerie ? findAnyAssetBySerial(state, nextSerie) : null;
+      var nextIsForeign = !!(nextAny && !nextAsset);
+      var nextIsNew = !!(nextSerie && !nextAsset && !nextIsForeign);
+
+      if (nextAsset) {
+        ui.venta.cod_familia = nextAsset.cod_familia;
+        ui.venta.registroEquipo.abierto = false;
+        if (prevFamilia !== nextAsset.cod_familia) {
+          var prevSrv = ui.venta.cod_serv ? getServiceByCode(state, ui.venta.cod_serv) : null;
+          if (prevSrv && prevSrv.cod_familia !== nextAsset.cod_familia) {
+            ui.venta.cod_serv = "";
+            ui.venta.servicioIncompatibleMsg = "La categoría del equipo cambió a " + getFamilyName(state, nextAsset.cod_familia) + ". El servicio anterior ya no es compatible; elige uno nuevo.";
+          } else {
+            ui.venta.servicioIncompatibleMsg = "";
+          }
+        }
+      } else {
+        ui.venta.cod_familia = "";
+        ui.venta.cod_serv = "";
+        ui.venta.servicioIncompatibleMsg = "";
+        if (!nextIsNew) ui.venta.registroEquipo.abierto = false;
+      }
+
       invalidateQuoteStrict();
 
-      var nextClientKey = ui.venta.tipo_doc + "|" + ui.venta.cod_cliente;
-      var nextInfo = getClientRegisteredAssets(state, ui.venta.tipo_doc, ui.venta.cod_cliente);
-      var nextIsSelector = nextInfo.esFiel && nextInfo.activos.length > 0;
-      if (nextIsSelector !== renderedWasSelector || (nextIsSelector && nextClientKey !== renderedClientKey)) {
-        if (nextIsSelector) {
-          var matchAct = nextInfo.activos.find(function (a) { return a.nro_serie === ui.venta.nro_serie; }) || nextInfo.activos[0];
-          ui.venta.nro_serie = matchAct.nro_serie;
-          if (matchAct.cod_familia) ui.venta.cod_familia = matchAct.cod_familia;
-        } else if (renderedWasSelector) {
-          ui.venta.nro_serie = "";
-        }
+      var structuralChanged =
+        (nextAsset ? nextAsset.cod_familia : "") !== prevFamilia ||
+        nextIsNew !== prevWasNew ||
+        nextIsForeign !== prevWasForeign ||
+        (!!nextAsset) !== (!!activoMatch);
+
+      if (structuralChanged) {
         renderVenta();
-        invalidateQuoteStrict();
-        if (restoreClientFocus) {
-          var cliInp = document.getElementById("venta-cliente");
-          if (cliInp && typeof cliInp.focus === "function") {
-            cliInp.focus();
-            if (typeof cursorPos === "number" && typeof cliInp.setSelectionRange === "function") {
-              cliInp.setSelectionRange(cursorPos, cursorPos);
+        if (preserveFocus) {
+          var sInp = document.getElementById("venta-serie");
+          if (sInp && typeof sInp.focus === "function") {
+            sInp.focus();
+            if (typeof cursorPos === "number" && typeof sInp.setSelectionRange === "function") {
+              sInp.setSelectionRange(cursorPos, cursorPos);
             }
           }
         }
       }
     }
 
-    document.getElementById("venta-tipodoc").onchange = function () { onClientIdentityChange(false); };
-    document.getElementById("venta-cliente").oninput = function (e) {
-      var pos = e && e.target ? e.target.selectionStart : null;
-      onClientIdentityChange(true, pos);
-    };
-    document.getElementById("venta-fecha").oninput = onQuoteFieldChange;
-    document.getElementById("venta-serv").onchange = onQuoteFieldChange;
-    if (tieneSelectorEquipos) {
-      document.getElementById("venta-serie").onchange = function () {
-        var serieSel = document.getElementById("venta-serie").value.trim().toUpperCase();
-        var actObj = clienteInfoVenta.activos.find(function (a) { return a.nro_serie === serieSel; });
-        var familiaCambio = !!(actObj && actObj.cod_familia && actObj.cod_familia !== ui.venta.cod_familia);
-        onQuoteFieldChange();
-        if (familiaCambio) {
-          ui.venta.cod_familia = actObj.cod_familia;
-          var srvComp = state.CATALOGO_SERVICIOS.find(function (s) {
-            return s.estado === "A" && s.cod_familia === ui.venta.cod_familia;
-          });
-          ui.venta.cod_serv = srvComp ? srvComp.cod_serv : "";
-          renderVenta();
-          invalidateQuoteStrict();
-        }
-      };
-    } else {
-      document.getElementById("venta-serie").oninput = onQuoteFieldChange;
-    }
-    document.getElementById("venta-familia").onchange = function (e) {
-      if (!isCliente) {
-        ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
-        ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
-      }
-      ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
-      ui.venta.nro_serie = document.getElementById("venta-serie").value.trim().toUpperCase();
-      ui.venta.cod_familia = e.target.value;
-      var compatibleSrv = state.CATALOGO_SERVICIOS.find(function (s) {
-        return s.estado === "A" && s.cod_familia === ui.venta.cod_familia;
-      });
-      ui.venta.cod_serv = compatibleSrv ? compatibleSrv.cod_serv : "";
+    document.getElementById("venta-tipodoc").onchange = function () {
+      syncFieldsFromDom();
       invalidateQuoteStrict();
       renderVenta();
     };
+    document.getElementById("venta-cliente").oninput = function () {
+      syncFieldsFromDom();
+      invalidateQuoteStrict();
+    };
+    document.getElementById("venta-fecha").oninput = function () {
+      syncFieldsFromDom();
+      invalidateQuoteStrict();
+    };
+    document.getElementById("venta-serv").onchange = function () {
+      syncFieldsFromDom();
+      if (ui.venta.cod_serv) ui.venta.servicioIncompatibleMsg = "";
+      invalidateQuoteStrict();
+      var incEl = document.getElementById("venta-servicio-incompatible");
+      if (incEl && ui.venta.cod_serv) incEl.style.display = "none";
+    };
+
+    var serieInputEl = document.getElementById("venta-serie");
+    serieInputEl.oninput = function (e) {
+      syncFieldsFromDom();
+      var pos = e && e.target ? e.target.selectionStart : null;
+      applySeriesTransition(serieInputEl.value, true, pos);
+    };
+    serieInputEl.onchange = function () {
+      syncFieldsFromDom();
+      applySeriesTransition(serieInputEl.value, false, null);
+    };
+
+    var pickBtns = body.querySelectorAll(".btn-pick-serie");
+    for (var pb = 0; pb < pickBtns.length; pb++) {
+      pickBtns[pb].onclick = function () {
+        syncFieldsFromDom();
+        applySeriesTransition(this.getAttribute("data-serie"), false, null);
+        renderVenta();
+      };
+    }
+
+    var btnOpenReg = document.getElementById("btn-abrir-registro-equipo");
+    if (btnOpenReg) {
+      btnOpenReg.onclick = function () {
+        syncFieldsFromDom();
+        ui.venta.registroEquipo.abierto = true;
+        renderVenta();
+      };
+    }
+    var btnCancelReg = document.getElementById("btn-cancelar-registro-equipo");
+    if (btnCancelReg) {
+      btnCancelReg.onclick = function () {
+        ui.venta.registroEquipo.abierto = false;
+        renderVenta();
+      };
+    }
+    var btnSaveReg = document.getElementById("btn-guardar-equipo");
+    if (btnSaveReg) {
+      btnSaveReg.onclick = function () {
+        syncFieldsFromDom();
+        var elFam = document.getElementById("reg-equipo-familia");
+        var elMod = document.getElementById("reg-equipo-modelo");
+        var famVal = elFam ? elFam.value : ui.venta.registroEquipo.cod_familia;
+        var modVal = elMod ? elMod.value.trim() : "";
+        ui.venta.registroEquipo.cod_familia = famVal;
+        ui.venta.registroEquipo.modelo = modVal;
+
+        var regRes = registerClientAsset({
+          nro_serie: ui.venta.nro_serie,
+          cod_familia: famVal,
+          modelo: modVal,
+          tipo_doc: ownerTipo,
+          cod_cliente: ownerCli
+        });
+        if (!regRes.ok) {
+          showToast(regRes.error, "danger");
+          return;
+        }
+        ui.venta.registroEquipo.abierto = false;
+        ui.venta.registroEquipo.modelo = "";
+        ui.venta.cod_familia = regRes.activo.cod_familia;
+        ui.venta.cod_serv = "";
+        ui.venta.servicioIncompatibleMsg = "Equipo " + regRes.activo.nro_serie + " registrado en " + getFamilyName(state, regRes.activo.cod_familia) + ". Elige ahora el servicio para cotizar.";
+        invalidateQuoteStrict();
+        showToast("Equipo " + regRes.activo.nro_serie + " registrado con categoría " + getFamilyName(state, regRes.activo.cod_familia) + ".", "ok");
+        renderVenta();
+      };
+    }
 
     document.getElementById("btn-cotizar").onclick = function () {
-      if (!isCliente) {
-        ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
-        ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
-      }
-      ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
-      ui.venta.cod_serv = document.getElementById("venta-serv").value;
-      ui.venta.nro_serie = document.getElementById("venta-serie").value.trim().toUpperCase();
-      ui.venta.cod_familia = document.getElementById("venta-familia").value;
+      syncFieldsFromDom();
       var qRes = getQuote(ui.venta);
       if (!qRes.ok) {
         showToast(qRes.error, "danger");
@@ -4097,7 +4351,12 @@
         ui.venta.cotizacion = qRes.cotizacion;
         ui.venta.cotizacionFirma = qRes.firma;
         ui.venta.cotizacionInvalida = false;
-        showToast("Cotización vigente (solo lectura).", "info");
+        ui.venta.servicioIncompatibleMsg = "";
+        if (qRes.cotizacion.lotes_disponibles.length === 0) {
+          showToast("No hay horarios disponibles para esta fecha. Elige otra fecha para volver a cotizar.", "warn");
+        } else {
+          showToast("Cotización vigente (solo lectura).", "info");
+        }
       }
       renderVenta();
     };
@@ -4116,7 +4375,9 @@
           cod_lote: codLote,
           tipo_doc: ui.venta.cotizacion.tipo_doc,
           cod_cliente: ui.venta.cotizacion.cod_cliente,
-          nro_serie: ui.venta.cotizacion.nro_serie
+          nro_serie: ui.venta.cotizacion.nro_serie,
+          fecha_deseada: ui.venta.cotizacion.fecha_deseada,
+          cod_serv: ui.venta.cotizacion.servicio ? ui.venta.cotizacion.servicio.cod_serv : ""
         });
         if (!res.ok) {
           showToast(res.error, "danger");
@@ -5418,6 +5679,7 @@
     toggleServiceStatus: toggleServiceStatus,
     runBatch: runBatch,
     getQuote: getQuote,
+    registerClientAsset: registerClientAsset,
     reserveTicket: reserveTicket,
     confirmPayment: confirmPayment,
     cancelTicket: cancelTicket,
