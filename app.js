@@ -4555,10 +4555,10 @@
       : "Selecciona un equipo";
 
     var docPlaceholder = v.tipo_doc === "06"
-      ? "11 dígitos (ej. 00123456789)"
+      ? "11 dígitos"
       : v.tipo_doc === "04"
-        ? "Hasta 12 caracteres (ej. 0012345678AB)"
-        : "8 dígitos (ej. 01234567)";
+        ? "Hasta 12 caracteres"
+        : "8 dígitos";
     var docMaxLen = v.tipo_doc === "06" ? 11 : v.tipo_doc === "04" ? 12 : 8;
     var docInputMode = v.tipo_doc === "04" ? "text" : "numeric";
 
