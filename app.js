@@ -4699,16 +4699,9 @@
 
     var misServiciosIntegradoHtml =
       '<div id="venta-mis-servicios-bloque">' +
-      '<div class="stat-grid">' +
-      '<div class="stat-box"><div class="stat-label">Reservado</div><div class="stat-value mono">' + reservasSv.length + '</div></div>' +
-      '<div class="stat-box"><div class="stat-label">Pagado</div><div class="stat-value mono">' + pagadosSv.length + '</div></div>' +
-      '<div class="stat-box"><div class="stat-label">En proceso</div><div class="stat-value mono">' + enProcesoSv.length + '</div></div>' +
-      '<div class="stat-box"><div class="stat-label">Ejecutado</div><div class="stat-value mono">' + ejecutadosSv.length + '</div></div>' +
-      '</div>' +
       '<div class="card">' +
       '<div class="card-header">' +
-      '<h3 class="card-title">Mis reservas, servicios pagados, en proceso y ejecutados</h3>' +
-      '<span class="counter-chip">Total: <strong class="mono">' + filtradosSv.length + '</strong></span>' +
+      '<h3 class="card-title">Mis servicios</h3>' +
       '</div>' +
       '<div class="card-body">' +
       (seleccionadoTl ? (renderServiceTimelineHtml(seleccionadoTl) + compHtml) : serviciosTablaHtml) +
@@ -5309,16 +5302,9 @@
       : servicios;
 
     body.innerHTML =
-      '<div class="stat-grid">' +
-      '<div class="stat-box"><div class="stat-label">Reservado</div><div class="stat-value mono">' + reservas.length + '</div></div>' +
-      '<div class="stat-box"><div class="stat-label">Pagado</div><div class="stat-value mono">' + pagados.length + '</div></div>' +
-      '<div class="stat-box"><div class="stat-label">En proceso</div><div class="stat-value mono">' + enProceso.length + '</div></div>' +
-      '<div class="stat-box"><div class="stat-label">Ejecutado</div><div class="stat-value mono">' + ejecutados.length + '</div></div>' +
-      '</div>' +
       '<div class="card">' +
       '<div class="card-header">' +
-      '<h3 class="card-title">Mis reservas, servicios pagados, en proceso y ejecutados</h3>' +
-      '<span class="counter-chip">Total: <strong class="mono">' + filtrados.length + '</strong></span>' +
+      '<h3 class="card-title">Mis servicios</h3>' +
       '</div>' +
       '<div class="card-body">' +
       '<div class="tabs-bar">' +
