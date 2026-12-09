@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Módulo Externo — Sistema de Mantenimiento</title>
+  <title>Sistema de Mantenimiento</title>
   <link rel="stylesheet" href="styles.css">
   <script defer src="data.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
-  <!-- Pantalla de inicio de sesión (simulación local de demostración) -->
-  <section id="login-screen" class="login-screen" aria-label="Acceso de demostración">
+  <!-- Pantalla de inicio de sesión (demostración local) -->
+  <section id="login-screen" class="login-screen" aria-label="Acceso al sistema">
     <div class="login-card">
       <div class="login-header">
         <h1>Sistema de Mantenimiento</h1>
-        <p class="login-subtitle">Módulo Externo · Acceso por perfil</p>
-        <div class="login-demo-badge">Simulación local de demostración (sesión en navegador)</div>
+        <p class="login-subtitle">Acceso por perfil</p>
+        <div class="login-demo-badge">Demostración local</div>
       </div>
 
       <form id="login-form" class="login-form" autocomplete="off">
@@ -26,17 +26,17 @@
         </div>
         <div class="field">
           <label for="login-pass">Contraseña</label>
-          <input id="login-pass" type="password" placeholder="Ingresa la contraseña del perfil" required>
+          <input id="login-pass" type="password" placeholder="Ingresa tu contraseña" required>
         </div>
         <button type="submit" id="btn-login-submit" class="btn btn-primary login-submit">Ingresar</button>
       </form>
 
       <div class="login-footer-note">
-        <div class="login-note-title">Perfiles habilitados en la demo</div>
+        <div class="login-note-title">Perfiles de prueba</div>
         <ul class="login-profiles-list">
           <li><strong>Gerente:</strong> Catálogos y parámetros · Clientes y técnicos · KPIs</li>
-          <li><strong>Cliente (DNI 45892134):</strong> Venta y reserva online · Mis servicios · Consulta crítica</li>
-          <li><strong>Operario:</strong> Visor de tablas en vivo · Monitoreo de técnicos · Trazabilidad en taller</li>
+          <li><strong>Cliente:</strong> Posición consolidada · Venta</li>
+          <li><strong>Operario:</strong> Tablas en vivo · Monitoreo de técnicos · Taller</li>
         </ul>
       </div>
     </div>
@@ -48,24 +48,12 @@
     <aside id="app-sidebar" class="sidebar" aria-label="Navegación principal">
       <div class="sidebar-brand">
         <h1>Sistema de Mantenimiento</h1>
-        <p class="brand-sub">Módulo Externo · Demo local</p>
+        <p class="brand-sub">Demostración</p>
       </div>
 
       <nav class="sidebar-nav" id="sidebar-nav"></nav>
 
-      <div class="sidebar-footer">
-        <div class="legend-block">
-          <div class="legend-title">Origen de datos</div>
-          <div class="legend-row">
-            <span class="badge badge-pdf">Ref. PDF</span>
-            <span>Diccionario de tablas</span>
-          </div>
-          <div class="legend-row">
-            <span class="badge badge-demo">Demo aux.</span>
-            <span>Dato auxiliar de prueba</span>
-          </div>
-        </div>
-      </div>
+      <div class="sidebar-footer"></div>
     </aside>
 
     <div class="main-area">
@@ -73,8 +61,8 @@
         <div class="topbar-leading">
           <button type="button" id="btn-menu-toggle" class="btn btn-sm menu-toggle" aria-controls="app-sidebar" aria-expanded="false">Menú</button>
           <div class="topbar-title-group">
-            <h2 id="view-title">Módulo Externo</h2>
-            <p id="view-subtitle" class="topbar-sub"></p>
+            <h2 id="view-title">Sistema de Mantenimiento</h2>
+            <p id="view-subtitle" class="topbar-sub" hidden></p>
           </div>
         </div>
         <div class="topbar-actions">
@@ -83,14 +71,14 @@
             <span id="topbar-profile" class="mono">—</span>
           </div>
           <div class="status-pill" id="topbar-corr-pill" hidden>
-            <span class="status-label">Corr.</span>
+            <span class="status-label">Próximo movimiento</span>
             <span id="topbar-corr" class="mono">0000001</span>
           </div>
           <div class="status-pill">
             <span class="status-label">Fecha</span>
             <span id="topbar-fecha" class="mono">25/10/2026</span>
           </div>
-          <button type="button" id="btn-reset-demo" class="btn btn-ghost btn-sm" title="Restaurar estado inicial de la demo">
+          <button type="button" id="btn-reset-demo" class="btn btn-ghost btn-sm" title="Restaurar los datos iniciales de la demostración">
             Restablecer demo
           </button>
           <button type="button" id="btn-logout" class="btn btn-sm">
