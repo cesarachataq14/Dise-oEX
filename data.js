@@ -1,0 +1,1790 @@
+(function (global) {
+  "use strict";
+
+  /**
+   * Metadatos y puntos pendientes de confirmación con el diccionario de datos
+   * y el diseño lógico del equipo (actualizado con Tablas (1) (1).pdf).
+   */
+  var DEMO_META = {
+    fechaDemo: "20261025",
+    horaDemoBase: "101500",
+    canales: [
+      { cod_canal: "CAN1A", nombre: "Web", origen: "PDF" },
+      { cod_canal: "CAN1B", nombre: "Presencial", origen: "PDF" },
+      { cod_canal: "CAN1C", nombre: "Teléfono", origen: "PDF" }
+    ],
+    pendientesValidar: [
+      "Horario del lote 20260002 (20261005 0800–0900, 60 min) frente a SRV002 (90 min): se conserva como ejemplo PDF y se excluye en corridas Batch nuevas.",
+      "Valores históricos y rangos exactos de aprobación gerencial para HIST_KPI_TIEMPO.",
+      "Regla de tolerancia eléctrica (RGL-VOLT) y umbrales definitivos de consumo auxiliar de repuestos."
+    ]
+  };
+
+  /**
+   * Construye los 30 registros preformateados de BITACORA_MOV_CANAL (10 por canal)
+   * según Tablas (1) (1).pdf (corr 7 dígitos, cod_venta 15 dígitos, hor_mov 6 dígitos, estado_trx).
+   */
+  function buildInitialBitacoraCanal() {
+    var canales = ["CAN1A", "CAN1B", "CAN1C"];
+    var rows = [];
+    for (var c = 0; c < canales.length; c++) {
+      var codCanal = canales[c];
+      for (var i = 1; i <= 10; i++) {
+        var corr = String(i).padStart(7, "0");
+        rows.push({
+          cod_canal: codCanal,
+          corr: corr,
+          cod_venta: "",
+          cod_lote: "",
+          cod_ticket: "",
+          tipo_doc: "",
+          cod_cliente: "",
+          nro_serie: "",
+          cod_serv: "",
+          mto_operac: null,
+          fec_mov: "",
+          hor_mov: "",
+          estado_trx: "L", // L: Libre, R: Reservado, V: Vendido, A: Anulado
+          origen: "PDF"
+        });
+      }
+    }
+    return rows;
+  }
+
+  var DEMO_SEED = {
+    // Catálogo de familias de equipos (Tablas (1) (1).pdf + familias ampliadas para repuestos)
+    CATALOGO_FAMILIAS: [
+      { cod_familia: "CEL", nom_familia: "Celulares", estado: "A", origen: "PDF" },
+      { cod_familia: "LAP1", nom_familia: "Laptops", estado: "A", origen: "DEMO" },
+      { cod_familia: "IMP1", nom_familia: "Impresoras", estado: "A", origen: "DEMO" },
+      { cod_familia: "TAB1", nom_familia: "Tablets", estado: "A", origen: "DEMO" },
+      { cod_familia: "PC01", nom_familia: "PC de escritorio", estado: "A", origen: "DEMO" }
+    ],
+
+    // Catálogo de servicios (PDF + 1 servicio auxiliar tipo E para pruebas)
+    CATALOGO_SERVICIOS: [
+      {
+        cod_serv: "SRV001",
+        desc_serv: "Cambio de pantalla",
+        cod_familia: "CEL",
+        cod_tipo_mant: "C",
+        cod_esp: "E01",
+        cod_protocolo: "PROT01",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "No aplica",
+        valor_metrica: null,
+        duracion_min: 60,
+        tarifa: 150.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "PDF"
+      },
+      {
+        cod_serv: "SRV002",
+        desc_serv: "Cambio de batería",
+        cod_familia: "CEL",
+        cod_tipo_mant: "P",
+        cod_esp: "E02",
+        flujo_esp: "E01 (ISL1) -> E02 (ISL3)",
+        cod_protocolo: "PROT02",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-PREV",
+        unidad_metrica: "HORAS",
+        valor_metrica: 10000,
+        duracion_min: 90,
+        tarifa: 200.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "PDF"
+      },
+      {
+        cod_serv: "SRV003",
+        desc_serv: "Diagnóstico integral y calibración",
+        cod_familia: "CEL",
+        cod_tipo_mant: "P",
+        cod_esp: "E01",
+        cod_protocolo: "PROT03",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "MESES",
+        valor_metrica: 6,
+        duracion_min: 45,
+        tarifa: 80.00,
+        estado: "A",
+        es_diagnostico: true,
+        origen: "PDF"
+      },
+      {
+        cod_serv: "SRV004",
+        desc_serv: "Atención de emergencia por cortocircuito",
+        cod_familia: "CEL",
+        cod_tipo_mant: "E",
+        cod_esp: "E02",
+        cod_protocolo: "PROT04",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "No aplica",
+        valor_metrica: null,
+        duracion_min: 60,
+        tarifa: 260.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "DEMO"
+      },
+      {
+        cod_serv: "SRVL01",
+        desc_serv: "Mantenimiento térmico completo",
+        cod_familia: "LAP1",
+        cod_tipo_mant: "P",
+        cod_esp: "E01",
+        cod_protocolo: "PROTL01",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "MES",
+        valor_metrica: 12,
+        duracion_min: 60,
+        tarifa: 70.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "DEMO"
+      },
+      {
+        cod_serv: "SRVL02",
+        desc_serv: "Reballing de chip gráfico BGA",
+        cod_familia: "LAP1",
+        cod_tipo_mant: "C",
+        cod_esp: "E02",
+        cod_protocolo: "PROTL02",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "No aplica",
+        valor_metrica: null,
+        duracion_min: 180,
+        tarifa: 220.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "DEMO"
+      },
+      {
+        cod_serv: "SRVL03",
+        desc_serv: "Cambio de teclado retroiluminado",
+        cod_familia: "LAP1",
+        cod_tipo_mant: "C",
+        cod_esp: "E01",
+        cod_protocolo: "PROTL03",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "No aplica",
+        valor_metrica: null,
+        duracion_min: 50,
+        tarifa: 55.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "DEMO"
+      },
+      {
+        cod_serv: "SRVI01",
+        desc_serv: "Limpieza y ajuste mecánico",
+        cod_familia: "IMP1",
+        cod_tipo_mant: "P",
+        cod_esp: "E01",
+        cod_protocolo: "PROTI01",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "MES",
+        valor_metrica: 6,
+        duracion_min: 90,
+        tarifa: 75.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "DEMO"
+      },
+      {
+        cod_serv: "SRVI02",
+        desc_serv: "Desatasco y calibración de inyectores",
+        cod_familia: "IMP1",
+        cod_tipo_mant: "C",
+        cod_esp: "E01",
+        cod_protocolo: "PROTI02",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "No aplica",
+        valor_metrica: null,
+        duracion_min: 60,
+        tarifa: 65.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "DEMO"
+      },
+      {
+        cod_serv: "SRVT01",
+        desc_serv: "Cambio de puerto de carga USB-C",
+        cod_familia: "TAB1",
+        cod_tipo_mant: "C",
+        cod_esp: "E02",
+        cod_protocolo: "PROTT01",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "No aplica",
+        valor_metrica: null,
+        duracion_min: 40,
+        tarifa: 50.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "DEMO"
+      },
+      {
+        cod_serv: "SRVT02",
+        desc_serv: "Cambio de batería interna de litio",
+        cod_familia: "TAB1",
+        cod_tipo_mant: "C",
+        cod_esp: "E02",
+        cod_protocolo: "PROTT02",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "No aplica",
+        valor_metrica: null,
+        duracion_min: 45,
+        tarifa: 55.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "DEMO"
+      },
+      {
+        cod_serv: "SRVD01",
+        desc_serv: "Limpieza interna y revisión de ventilación",
+        cod_familia: "PC01",
+        cod_tipo_mant: "P",
+        cod_esp: "E01",
+        cod_protocolo: "PROTD01",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "MES",
+        valor_metrica: 12,
+        duracion_min: 60,
+        tarifa: 80.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "DEMO"
+      },
+      {
+        cod_serv: "SRVD02",
+        desc_serv: "Cambio de memoria RAM DDR4",
+        cod_familia: "PC01",
+        cod_tipo_mant: "C",
+        cod_esp: "E01",
+        cod_protocolo: "PROTD02",
+        cod_politica: "POL-001",
+        cod_regla: "RGL-TEMP",
+        unidad_metrica: "No aplica",
+        valor_metrica: null,
+        duracion_min: 35,
+        tarifa: 50.00,
+        estado: "A",
+        es_diagnostico: false,
+        origen: "DEMO"
+      }
+    ],
+
+    // Catálogo de repuestos (auxiliar de demostración coherente con protocolos y taller)
+    CATALOGO_REPUESTOS: [
+      {
+        cod_repuesto: "REP001",
+        cod_familia: "CEL",
+        nro_parte: "PN-SCR-OLED-01",
+        desc_repuesto: "Módulo pantalla OLED 6.5\"",
+        precio_unit: 95.00,
+        stock_actual: 8,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REP002",
+        cod_familia: "CEL",
+        nro_parte: "PN-BAT-LI5000",
+        desc_repuesto: "Batería Li-Ion 5000 mAh",
+        precio_unit: 65.00,
+        stock_actual: 6,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REP003",
+        cod_familia: "CEL",
+        nro_parte: "PN-ADH-SEAL-03",
+        desc_repuesto: "Kit de sellado térmico y adhesivo",
+        precio_unit: 18.50,
+        stock_actual: 15,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REP004",
+        cod_familia: "CEL",
+        nro_parte: "PN-CON-USBC-04",
+        desc_repuesto: "Módulo conector y protección de carga",
+        precio_unit: 42.00,
+        stock_actual: 2,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REP005",
+        cod_familia: "CEL",
+        nro_parte: "PN-PASTA-TH-05",
+        desc_repuesto: "Insumo de calibración térmica (inactivo)",
+        precio_unit: 12.00,
+        stock_actual: 0,
+        estado: "I",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REPLA001",
+        cod_familia: "LAP1",
+        nro_parte: "B156HAN02.1",
+        desc_repuesto: "Pantalla IPS FHD de 15,6 pulgadas",
+        precio_unit: 260.00,
+        stock_actual: 5,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REPLA002",
+        cod_familia: "LAP1",
+        nro_parte: "PK131EM2A00",
+        desc_repuesto: "Teclado retroiluminado en español",
+        precio_unit: 85.00,
+        stock_actual: 8,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REPIM001",
+        cod_familia: "IMP1",
+        nro_parte: "RL1-2593-000",
+        desc_repuesto: "Rodillo de arrastre de papel",
+        precio_unit: 42.00,
+        stock_actual: 12,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REPIM002",
+        cod_familia: "IMP1",
+        nro_parte: "FA04000",
+        desc_repuesto: "Cabezal de impresión MicroPiezo",
+        precio_unit: 215.00,
+        stock_actual: 3,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REPTA001",
+        cod_familia: "TAB1",
+        nro_parte: "SP3676B1A",
+        desc_repuesto: "Batería Li-ion para tablet, 6000 mAh",
+        precio_unit: 95.00,
+        stock_actual: 4,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REPTA002",
+        cod_familia: "TAB1",
+        nro_parte: "PN-TAB-USBC-01",
+        desc_repuesto: "Placa de carga USB-C para tablet",
+        precio_unit: 38.00,
+        stock_actual: 0,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REPPC001",
+        cod_familia: "PC01",
+        nro_parte: "100-000000031",
+        desc_repuesto: "Procesador de escritorio socket AM4",
+        precio_unit: 490.00,
+        stock_actual: 2,
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        cod_repuesto: "REPPC002",
+        cod_familia: "PC01",
+        nro_parte: "PN-DDR4-8G-2666",
+        desc_repuesto: "Memoria RAM DDR4 de 8 GB para PC",
+        precio_unit: 115.00,
+        stock_actual: 6,
+        estado: "A",
+        origen: "DEMO"
+      }
+    ],
+
+    // Catálogo de protocolos con etapas cuya suma da la duración total
+    CATALOGO_PROTOCOLOS: [
+      {
+        cod_protocolo: "PROT01",
+        nom_protocolo: "Protocolo Cambio de Pantalla",
+        desc_protocolo: "Desmontaje térmico, reemplazo de módulo OLED y prueba de sellado.",
+        estado: "A",
+        origen: "PDF",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E01",
+            desc_etapa: "Apertura controlada y control térmico inicial",
+            dur_etapa_min: 20,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Estación térmica IR-200 / Kit ESD",
+            cod_regla_sensor: "RGL-TEMP"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E01",
+            desc_etapa: "Desconexión, montaje de pantalla y calibración táctil",
+            dur_etapa_min: 25,
+            cod_repuesto: "REP001",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Mesa ESD / Microdestornillador de torque",
+            cod_regla_sensor: ""
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E01",
+            desc_etapa: "Sellado y verificación de estanqueidad por presión",
+            dur_etapa_min: 15,
+            cod_repuesto: "REP003",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Cámara de presión P-300",
+            cod_regla_sensor: "RGL-PRES"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROT02",
+        nom_protocolo: "Protocolo Cambio de Batería",
+        desc_protocolo: "Inspección inicial en ISL1 seguida de microsoldadura y sellado en ISL3.",
+        estado: "A",
+        origen: "PDF",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E01",
+            cod_isla_sug: "ISL1",
+            desc_etapa: "Diagnóstico eléctrico previo y apertura en ISL1",
+            dur_etapa_min: 25,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Estación térmica IR-200",
+            cod_regla_sensor: "RGL-TEMP"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E02",
+            cod_isla_sug: "ISL3",
+            desc_etapa: "Reemplazo de batería y microsoldadura en ISL3",
+            dur_etapa_min: 45,
+            cod_repuesto: "REP002",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Estación microsoldadura MS-90",
+            cod_regla_sensor: ""
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E02",
+            cod_isla_sug: "ISL3",
+            desc_etapa: "Cierre y prueba final de presión en ISL3",
+            dur_etapa_min: 20,
+            cod_repuesto: "REP003",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Cámara de presión P-300",
+            cod_regla_sensor: "RGL-PRES"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROT03",
+        nom_protocolo: "Protocolo Diagnóstico Integral y Calibración",
+        desc_protocolo: "Evaluación integral para equipos sin falla definida o preventivo semestral.",
+        estado: "A",
+        origen: "PDF",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E01",
+            desc_etapa: "Lectura térmica y revisión de bus de datos",
+            dur_etapa_min: 20,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Analizador lógico AL-40",
+            cod_regla_sensor: "RGL-TEMP"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E01",
+            desc_etapa: "Calibración de sensores y reporte de diagnóstico",
+            dur_etapa_min: 25,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Cámara de presión P-300",
+            cod_regla_sensor: "RGL-PRES"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROT04",
+        nom_protocolo: "Protocolo Emergencia Cortocircuito",
+        desc_protocolo: "Aislamiento de corto en placa y reposición de protección de carga.",
+        estado: "A",
+        origen: "DEMO",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E02",
+            desc_etapa: "Control térmico e inspección bajo microscopio",
+            dur_etapa_min: 30,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Estación microsoldadura MS-90",
+            cod_regla_sensor: "RGL-TEMP"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E02",
+            desc_etapa: "Reemplazo de módulo de protección y prueba de carga",
+            dur_etapa_min: 30,
+            cod_repuesto: "REP004",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Fuente regulada FR-30",
+            cod_regla_sensor: "RGL-PRES"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROTL01",
+        nom_protocolo: "Protocolo Mantenimiento Térmico Laptop",
+        desc_protocolo: "Desarmado, limpieza de ductos/ventiladores, renovación de pasta térmica y prueba bajo carga.",
+        estado: "A",
+        origen: "DEMO",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E01",
+            desc_etapa: "Diagnóstico térmico inicial y apertura de chasis de laptop",
+            dur_etapa_min: 20,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Estación térmica IR-200 / Kit ESD",
+            cod_regla_sensor: "RGL-TEMP",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E01",
+            desc_etapa: "Limpieza de disipador, turbina y renovación de compuesto térmico",
+            dur_etapa_min: 25,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Soplador antiestático / Kit ESD",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E01",
+            desc_etapa: "Cierre de carcasa y prueba de estabilidad térmica",
+            dur_etapa_min: 15,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Analizador lógico AL-40",
+            cod_regla_sensor: "RGL-TEMP",
+            origen: "DEMO"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROTL02",
+        nom_protocolo: "Protocolo Reballing Chip Gráfico BGA",
+        desc_protocolo: "Desmontaje de placa madre, reballing BGA controlado y validación térmica de video.",
+        estado: "A",
+        origen: "DEMO",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E02",
+            desc_etapa: "Inspección eléctrica previa y extracción de tarjeta madre",
+            dur_etapa_min: 40,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Estación microsoldadura MS-90 / Kit ESD",
+            cod_regla_sensor: "RGL-TEMP",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E02",
+            desc_etapa: "Desoldado BGA, limpieza de pads, reesferado y soldadura",
+            dur_etapa_min: 90,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Estación microsoldadura MS-90 / Precalentador IR",
+            cod_regla_sensor: "RGL-TEMP",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E02",
+            desc_etapa: "Ensamble y prueba prolongada de estrés gráfico",
+            dur_etapa_min: 50,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Fuente regulada FR-30",
+            cod_regla_sensor: "RGL-TEMP",
+            origen: "DEMO"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROTL03",
+        nom_protocolo: "Protocolo Cambio de Teclado Retroiluminado",
+        desc_protocolo: "Desmontaje superior, reemplazo de teclado retroiluminado en español y prueba de matriz.",
+        estado: "A",
+        origen: "DEMO",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E01",
+            desc_etapa: "Desconexión de batería y desmontaje de teclado averiado",
+            dur_etapa_min: 15,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Mesa ESD / Microdestornillador de torque",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E01",
+            desc_etapa: "Instalación de teclado retroiluminado y conexión de flex LED",
+            dur_etapa_min: 25,
+            cod_repuesto: "REPLA002",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Mesa ESD / Kit ESD",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E01",
+            desc_etapa: "Verificación de teclas, retroiluminación y sellado de carcasa",
+            dur_etapa_min: 10,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Analizador lógico AL-40",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROTI01",
+        nom_protocolo: "Protocolo Limpieza y Ajuste Mecánico Impresora",
+        desc_protocolo: "Mantenimiento preventivo del tren de arrastre, reemplazo de rodillo y calibración mecánica.",
+        estado: "A",
+        origen: "DEMO",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E01",
+            desc_etapa: "Inspección de alimentación de papel y desmontaje de cubiertas",
+            dur_etapa_min: 30,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Kit de ajuste mecánico / Mesa ESD",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E01",
+            desc_etapa: "Limpieza de guías, lubricación de ejes y cambio de rodillo de arrastre",
+            dur_etapa_min: 40,
+            cod_repuesto: "REPIM001",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Kit de calibración mecánica",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E01",
+            desc_etapa: "Alineación de sensores ópticos y prueba continua de impresión",
+            dur_etapa_min: 20,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Banco de pruebas de impresión",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROTI02",
+        nom_protocolo: "Protocolo Desatasco y Calibración de Inyectores",
+        desc_protocolo: "Limpieza por ultrasonido/presión, reemplazo de cabezal MicroPiezo si aplica y calibración.",
+        estado: "A",
+        origen: "DEMO",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E01",
+            desc_etapa: "Test de inyectores, purga de conductos y retiro de bloque",
+            dur_etapa_min: 20,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Estación de purga de tinta",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E01",
+            desc_etapa: "Desatasco / reemplazo de cabezal MicroPiezo y cebado",
+            dur_etapa_min: 25,
+            cod_repuesto: "REPIM002",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Cámara de presión P-300",
+            cod_regla_sensor: "RGL-PRES",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E01",
+            desc_etapa: "Calibración bidireccional y validación de patrón de color",
+            dur_etapa_min: 15,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Banco de pruebas de impresión",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROTT01",
+        nom_protocolo: "Protocolo Cambio de Puerto USB-C Tablet",
+        desc_protocolo: "Apertura controlada, reemplazo de placa de carga USB-C y verificación eléctrica.",
+        estado: "A",
+        origen: "DEMO",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E02",
+            desc_etapa: "Apertura térmica de pantalla y medición de consumo inicial",
+            dur_etapa_min: 10,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Estación térmica IR-200",
+            cod_regla_sensor: "RGL-TEMP",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E02",
+            desc_etapa: "Sustitución y fijación de placa de carga USB-C para tablet",
+            dur_etapa_min: 20,
+            cod_repuesto: "REPTA002",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Estación microsoldadura MS-90",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E02",
+            desc_etapa: "Prueba de carga rápida, datos OTG y sellado",
+            dur_etapa_min: 10,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Fuente regulada FR-30",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROTT02",
+        nom_protocolo: "Protocolo Cambio de Batería Interna Tablet",
+        desc_protocolo: "Extracción segura de celda degradada, montaje de batería 6000 mAh y prueba térmica.",
+        estado: "A",
+        origen: "DEMO",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E02",
+            desc_etapa: "Ablandamiento adhesivo y retiro seguro de batería agotada",
+            dur_etapa_min: 15,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Estación térmica IR-200 / Kit ESD",
+            cod_regla_sensor: "RGL-TEMP",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E02",
+            desc_etapa: "Instalación de batería Li-ion 6000 mAh y calibración de controlador",
+            dur_etapa_min: 20,
+            cod_repuesto: "REPTA001",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Mesa ESD / Fuente regulada FR-30",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E02",
+            desc_etapa: "Cierre de display y prueba de ciclo de carga",
+            dur_etapa_min: 10,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Cámara de presión P-300",
+            cod_regla_sensor: "RGL-PRES",
+            origen: "DEMO"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROTD01",
+        nom_protocolo: "Protocolo Limpieza Interna y Ventilación PC",
+        desc_protocolo: "Mantenimiento preventivo anual de gabinete, fuente, ventiladores y flujo de aire.",
+        estado: "A",
+        origen: "DEMO",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E01",
+            desc_etapa: "Inspección de flujo de aire, temperaturas base y desmontaje de paneles",
+            dur_etapa_min: 20,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Mesa ESD / Termómetro IR",
+            cod_regla_sensor: "RGL-TEMP",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E01",
+            desc_etapa: "Limpieza profunda de placa, disipador CPU, filtros y ventiladores",
+            dur_etapa_min: 25,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Soplador antiestático / Kit ESD",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E01",
+            desc_etapa: "Verificación de RPM, voltajes de fuente y estabilidad térmica",
+            dur_etapa_min: 15,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Analizador lógico AL-40",
+            cod_regla_sensor: "RGL-TEMP",
+            origen: "DEMO"
+          }
+        ]
+      },
+      {
+        cod_protocolo: "PROTD02",
+        nom_protocolo: "Protocolo Cambio de Memoria RAM DDR4",
+        desc_protocolo: "Diagnóstico de bancos DIMM, instalación de módulo DDR4 8 GB y prueba de memoria.",
+        estado: "A",
+        origen: "DEMO",
+        etapas: [
+          {
+            nro_etapa: 1,
+            cod_transaccion: "TRX-01",
+            cod_accion: "ACC-01",
+            cod_esp: "E01",
+            desc_etapa: "Descarga estática, diagnóstico de ranuras DIMM y retiro de módulo",
+            dur_etapa_min: 10,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Mesa ESD / Pulsera antiestática",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 2,
+            cod_transaccion: "TRX-02",
+            cod_accion: "ACC-02",
+            cod_esp: "E01",
+            desc_etapa: "Instalación de memoria RAM DDR4 de 8 GB y ajuste de perfil",
+            dur_etapa_min: 15,
+            cod_repuesto: "REPPC002",
+            cant_rep_req: 1,
+            maquinaria_herramienta: "Kit ESD",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          },
+          {
+            nro_etapa: 3,
+            cod_transaccion: "TRX-03",
+            cod_accion: "ACC-03",
+            cod_esp: "E01",
+            desc_etapa: "Prueba de arranque dual-channel y verificación de memoria",
+            dur_etapa_min: 10,
+            cod_repuesto: "",
+            cant_rep_req: 0,
+            maquinaria_herramienta: "Analizador lógico AL-40",
+            cod_regla_sensor: "",
+            origen: "DEMO"
+          }
+        ]
+      }
+    ],
+
+    // Reglas y políticas
+    CATALOGO_REGLAS: [
+      {
+        cod_regla: "RGL-TEMP",
+        desc_regla: "Umbral máximo de temperatura en estación térmica",
+        magnitud: "Temperatura",
+        unidad: "°C",
+        operador_comp: "<=",
+        valor_umbral: 80.00,
+        accion_verdad: "Registrar estado N (Normal) y continuar etapa",
+        accion_falso: "Registrar estado A (Alerta), marcar falla y exigir reproceso",
+        estado: "A",
+        origen: "PDF",
+        pendiente_validacion: false
+      },
+      {
+        cod_regla: "RGL-PRES",
+        desc_regla: "Umbral máximo de presión en cámara de sellado",
+        magnitud: "Presión",
+        unidad: "kPa",
+        operador_comp: "<=",
+        valor_umbral: 250.00,
+        accion_verdad: "Registrar estado N (Normal) y aprobar sellado",
+        accion_falso: "Registrar estado A (Alerta), marcar etapa F (Fallida) y exigir reproceso",
+        estado: "A",
+        origen: "PDF",
+        pendiente_validacion: false
+      },
+      {
+        cod_regla: "RGL-PREV",
+        desc_regla: "Recomendación de mantenimiento preventivo por horas acumuladas",
+        magnitud: "Horas de uso",
+        unidad: "horas",
+        operador_comp: ">=",
+        valor_umbral: 10000.00,
+        accion_verdad: "Sugerir SRV002 (Cambio de batería) en cotización y marcar preventivo vencido",
+        accion_falso: "Mantener equipo en condición preventiva vigente",
+        estado: "A",
+        origen: "PDF",
+        pendiente_validacion: false
+      },
+      {
+        cod_regla: "RGL-VOLT",
+        desc_regla: "Tolerancia máxima de voltaje de carga rápida (pendiente de diccionario)",
+        magnitud: "Voltaje",
+        unidad: "V",
+        operador_comp: "<=",
+        valor_umbral: 5.25,
+        accion_verdad: "Registrar lectura N (Normal)",
+        accion_falso: "Registrar lectura A (Alerta) y revisar módulo",
+        estado: "I",
+        origen: "DEMO",
+        pendiente_validacion: true
+      }
+    ],
+
+    CATALOGO_POLITICAS: [
+      {
+        cod_politica: "POL-001",
+        nom_politica: "Anulación previa a ejecución o consumo en taller",
+        desc_politica: "Solo se permite anular reservas (R) o ventas (V) sin acciones ejecutadas ni repuestos consumidos en taller; al anular, el ticket vuelve a D.",
+        estado: "A",
+        origen: "PDF",
+        pendiente_validacion: false
+      },
+      {
+        cod_politica: "POL-002",
+        nom_politica: "Actualización de acumuladores en cierre Batch nocturno",
+        desc_politica: "Los acumuladores de MAESTRA_CLIENTES no se alteran en operaciones online; se consolidan en el cierre Batch nocturno.",
+        estado: "A",
+        origen: "PDF",
+        pendiente_validacion: false
+      },
+      {
+        cod_politica: "POL-003",
+        nom_politica: "Escalamiento por falla adicional detectada",
+        desc_politica: "Toda falla adicional fuera del alcance del protocolo requiere autorización expresa del cliente y generación de un ticket separado.",
+        estado: "A",
+        origen: "PDF",
+        pendiente_validacion: false
+      },
+      {
+        cod_politica: "POL-004",
+        nom_politica: "Rangos y decisión gerencial de Tiempo Estimado",
+        desc_politica: "Los umbrales de cumplimiento para HIST_KPI_TIEMPO quedan pendientes de validar con el diseño lógico definitivo.",
+        estado: "P",
+        origen: "DEMO",
+        pendiente_validacion: true
+      }
+    ],
+
+    // Recursos internos (PDF)
+    RECURSOS_ISLAS: [
+      {
+        cod_isla: "ISL1",
+        nom_isla: "Isla Electrónica 1",
+        cod_esp: "E01",
+        maquinaria: "Estación térmica IR-200 / Analizador AL-40",
+        estado: "A",
+        origen: "PDF"
+      },
+      {
+        cod_isla: "ISL2",
+        nom_isla: "Isla Electrónica 2",
+        cod_esp: "E01",
+        maquinaria: "Cámara de presión P-300 / Kit ESD",
+        estado: "A",
+        origen: "PDF"
+      },
+      {
+        cod_isla: "ISL3",
+        nom_isla: "Isla Microsoldadura y Batería",
+        cod_esp: "E02",
+        maquinaria: "Estación microsoldadura MS-90 / Cámara P-300",
+        estado: "A",
+        origen: "PDF"
+      }
+    ],
+
+    RECURSOS_TECNICOS: [
+      {
+        cod_tecnico: "100001",
+        nom_tecnico: "Técnico Sénior E01",
+        cod_esp: "E01",
+        nivel: "Sénior",
+        estado: "A",
+        origen: "PDF"
+      },
+      {
+        cod_tecnico: "100002",
+        nom_tecnico: "Técnico Sénior E02",
+        cod_esp: "E02",
+        nivel: "Sénior",
+        estado: "A",
+        origen: "PDF"
+      }
+    ],
+
+    // Calendario operativo de ensayo para el Batch (incluye conflicto de superposición y franja libre multi-isla)
+    CALENDARIO_BATCH_DEMO: [
+      {
+        cod_slot: "CAL-01",
+        fecha: "20261005",
+        hora_inicio: "0800",
+        hora_fin: "0900",
+        cod_serv: "SRV002",
+        tip_cola: "P",
+        excluir_por_conflicto: true,
+        motivo_exclusion: "Ventana de 60 min (0800–0900) incompatible con SRV002 (90 min); se conserva lote 20260002 como ejemplo del PDF.",
+        origen: "PDF"
+      },
+      {
+        cod_slot: "CAL-02",
+        fecha: "20261026",
+        hora_inicio: "0800",
+        hora_fin: "1100",
+        cod_serv: "SRV001",
+        tip_cola: "N",
+        excluir_por_conflicto: false,
+        origen: "DEMO"
+      },
+      {
+        cod_slot: "CAL-03",
+        fecha: "20261026",
+        hora_inicio: "0900",
+        hora_fin: "1200",
+        cod_serv: "SRV002",
+        tip_cola: "P",
+        excluir_por_conflicto: false,
+        origen: "DEMO"
+      },
+      {
+        cod_slot: "CAL-03B",
+        fecha: "20261026",
+        hora_inicio: "1400",
+        hora_fin: "1700",
+        cod_serv: "SRV002",
+        tip_cola: "P",
+        excluir_por_conflicto: false,
+        origen: "DEMO"
+      },
+      {
+        cod_slot: "CAL-04",
+        fecha: "20261027",
+        hora_inicio: "0800",
+        hora_fin: "0930",
+        cod_serv: "SRV003",
+        tip_cola: "N",
+        excluir_por_conflicto: false,
+        origen: "DEMO"
+      },
+      {
+        cod_slot: "CAL-05",
+        fecha: "20261027",
+        hora_inicio: "1000",
+        hora_fin: "1200",
+        cod_serv: "SRV004",
+        tip_cola: "E",
+        excluir_por_conflicto: false,
+        origen: "DEMO"
+      }
+    ],
+
+    // Clientes base (PDF)
+    MAESTRA_CLIENTES: [
+      {
+        tipo_doc: "01",
+        cod_cliente: "45892134",
+        razon_nombre: "Lucía Paredes (Cliente Fiel Ref.)",
+        cat_cliente: "F",
+        saldo_inicial: 500.00,
+        monto_total_actual: 500.00,
+        nro_total_serv_solic: 2,
+        nro_total_serv_rlz: 2,
+        nro_total_serv_pend: 0,
+        nro_total_serv_anu: 0,
+        fec_ult_act: "20261003",
+        estado: "A",
+        origen: "PDF"
+      },
+      {
+        tipo_doc: "01",
+        cod_cliente: "10984312",
+        razon_nombre: "Marco Salas (Cliente Nuevo Ref.)",
+        cat_cliente: "N",
+        saldo_inicial: 0.00,
+        monto_total_actual: 0.00,
+        nro_total_serv_solic: 0,
+        nro_total_serv_rlz: 0,
+        nro_total_serv_pend: 0,
+        nro_total_serv_anu: 0,
+        fec_ult_act: "20261003",
+        estado: "A",
+        origen: "PDF"
+      },
+      {
+        tipo_doc: "01",
+        cod_cliente: "72104598",
+        razon_nombre: "Andrea Quispe (Cliente Nuevo Ref.)",
+        cat_cliente: "N",
+        saldo_inicial: 0.00,
+        monto_total_actual: 0.00,
+        nro_total_serv_solic: 0,
+        nro_total_serv_rlz: 0,
+        nro_total_serv_pend: 0,
+        nro_total_serv_anu: 0,
+        fec_ult_act: "20261003",
+        estado: "A",
+        origen: "PDF"
+      }
+    ],
+
+    // Activos base (PDF) con ult_cod_cta_mto según Tablas (1) (1).pdf
+    MAESTRA_ACTIVOS: [
+      {
+        nro_serie: "CEL001",
+        cod_familia: "CEL",
+        tipo_doc: "01",
+        cod_cliente: "45892134",
+        modelo: "Smartphone Serie X1",
+        metrica_acum: 10200,
+        unidad_metrica: "HORAS",
+        tot_mto_realiz: 1,
+        tot_mto_pend: 0,
+        tot_fallas_hist: 0,
+        fec_ult_mto: "20260410",
+        ult_cod_cta_mto: "5000000002",
+        estado: "A",
+        origen: "PDF"
+      },
+      {
+        nro_serie: "CEL002",
+        cod_familia: "CEL",
+        tipo_doc: "01",
+        cod_cliente: "45892134",
+        modelo: "Smartphone Serie X2",
+        metrica_acum: 9500,
+        unidad_metrica: "HORAS",
+        tot_mto_realiz: 1,
+        tot_mto_pend: 0,
+        tot_fallas_hist: 0,
+        fec_ult_mto: "20261003",
+        ult_cod_cta_mto: "5000000001",
+        estado: "A",
+        origen: "PDF"
+      },
+      {
+        nro_serie: "CEL003",
+        cod_familia: "CEL",
+        tipo_doc: "01",
+        cod_cliente: "72104598",
+        modelo: "Smartphone Serie A5",
+        metrica_acum: 1800,
+        unidad_metrica: "HORAS",
+        tot_mto_realiz: 0,
+        tot_mto_pend: 1,
+        tot_fallas_hist: 0,
+        fec_ult_mto: "20260915",
+        ult_cod_cta_mto: "5000000003",
+        estado: "A",
+        origen: "PDF"
+      }
+    ],
+
+    // Lotes iniciales (3 de referencia PDF + 1 lote auxiliar DEMO para ensayo directo de taller sin romper cuadre E)
+    MAESTRA_LOTE_TICKETS: [
+      {
+        cod_lote: "20260001",
+        cod_serv: "SRV001",
+        fecha: "20261003",
+        hora_inicio: "0800",
+        hora_fin: "1100",
+        tot_prog: 3,
+        tot_res: 0,
+        tot_vend: 2,
+        tot_disp: 1,
+        tot_canc: 0,
+        tot_ejec: 2,
+        estado_lote: "A",
+        nota_lote: "",
+        origen: "PDF"
+      },
+      {
+        cod_lote: "20260002",
+        cod_serv: "SRV002",
+        fecha: "20261005",
+        hora_inicio: "0800",
+        hora_fin: "0900",
+        tot_prog: 2,
+        tot_res: 0,
+        tot_vend: 0,
+        tot_disp: 2,
+        tot_canc: 0,
+        tot_ejec: 0,
+        estado_lote: "A",
+        nota_lote: "Ejemplo PDF: ventana 0800–0900 (60 min) frente a duración de catálogo 90 min.",
+        origen: "PDF"
+      },
+      {
+        cod_lote: "20260005",
+        cod_serv: "SRV003",
+        fecha: "20261025",
+        hora_inicio: "0800",
+        hora_fin: "0845",
+        tot_prog: 1,
+        tot_res: 0,
+        tot_vend: 0,
+        tot_disp: 1,
+        tot_canc: 0,
+        tot_ejec: 0,
+        estado_lote: "A",
+        nota_lote: "",
+        origen: "PDF"
+      },
+      {
+        cod_lote: "20260003",
+        cod_serv: "SRV001",
+        fecha: "20261025",
+        hora_inicio: "0900",
+        hora_fin: "1000",
+        tot_prog: 1,
+        tot_res: 0,
+        tot_vend: 1,
+        tot_disp: 0,
+        tot_canc: 0,
+        tot_ejec: 0,
+        estado_lote: "G",
+        nota_lote: "Lote auxiliar de demo para ensayar trazabilidad en taller sobre ticket vendido (V).",
+        origen: "DEMO"
+      }
+    ],
+
+    // Tickets iniciales (D/R/V/E según diccionario de Tablas (1) (1).pdf: sin campos comerciales)
+    MAESTRA_TICKETS: [
+      {
+        cod_lote: "20260001",
+        cod_ticket: "1000000101",
+        cod_isla: "ISL1",
+        cod_tecnico: "100001",
+        fecha: "20261003",
+        hora_inicio: "0800",
+        hora_fin: "0900",
+        tip_cola: "N",
+        estado_ticket: "E", // Ejecutado en taller (cuadra con tot_ejec = 2)
+        maquinaria_herramienta: "Estación térmica IR-200 / Cámara P-300",
+        falla_adicional: null,
+        origen: "PDF"
+      },
+      {
+        cod_lote: "20260001",
+        cod_ticket: "1000000102",
+        cod_isla: "ISL1",
+        cod_tecnico: "100001",
+        fecha: "20261003",
+        hora_inicio: "0900",
+        hora_fin: "1000",
+        tip_cola: "N",
+        estado_ticket: "E", // Ejecutado en taller (cuadra con tot_ejec = 2)
+        maquinaria_herramienta: "Estación térmica IR-200 / Cámara P-300",
+        falla_adicional: null,
+        origen: "PDF"
+      },
+      {
+        cod_lote: "20260001",
+        cod_ticket: "1000000103",
+        cod_isla: "ISL1",
+        cod_tecnico: "100001",
+        fecha: "20261003",
+        hora_inicio: "1000",
+        hora_fin: "1100",
+        tip_cola: "N",
+        estado_ticket: "D",
+        maquinaria_herramienta: "Estación térmica IR-200 / Cámara P-300",
+        falla_adicional: null,
+        origen: "PDF"
+      },
+      {
+        cod_lote: "20260002",
+        cod_ticket: "1000000104",
+        cod_isla: "ISL1",
+        ruta_islas: "ISL1 -> ISL3",
+        cod_tecnico: "100002",
+        fecha: "20261005",
+        hora_inicio: "0800",
+        hora_fin: "0900",
+        tip_cola: "P",
+        estado_ticket: "D",
+        maquinaria_herramienta: "Estación MS-90 / Cámara P-300",
+        falla_adicional: null,
+        origen: "PDF"
+      },
+      {
+        cod_lote: "20260002",
+        cod_ticket: "1000000105",
+        cod_isla: "ISL1",
+        ruta_islas: "ISL1 -> ISL3",
+        cod_tecnico: "100002",
+        fecha: "20261005",
+        hora_inicio: "0800",
+        hora_fin: "0900",
+        tip_cola: "N",
+        estado_ticket: "D",
+        maquinaria_herramienta: "Estación MS-90 / Cámara P-300",
+        falla_adicional: null,
+        origen: "PDF"
+      },
+      {
+        cod_lote: "20260005",
+        cod_ticket: "1000000106",
+        cod_isla: "ISL2",
+        cod_tecnico: "100001",
+        fecha: "20261025",
+        hora_inicio: "0800",
+        hora_fin: "0845",
+        tip_cola: "N",
+        estado_ticket: "D",
+        maquinaria_herramienta: "Analizador AL-40 / Cámara P-300",
+        falla_adicional: null,
+        origen: "PDF"
+      },
+      {
+        cod_lote: "20260003",
+        cod_ticket: "1000000107",
+        cod_isla: "ISL1",
+        cod_tecnico: "100001",
+        fecha: "20261025",
+        hora_inicio: "0900",
+        hora_fin: "1000",
+        tip_cola: "N",
+        estado_ticket: "V",
+        maquinaria_herramienta: "Estación térmica IR-200 / Cámara P-300",
+        falla_adicional: null,
+        origen: "DEMO"
+      }
+    ],
+
+    BITACORA_MOV_CANAL: buildInitialBitacoraCanal(),
+
+    // Tabla 2.6 CUENTA_MANTENIMIENTO (Tablas (1) (1).pdf)
+    CUENTA_MANTENIMIENTO: [
+      {
+        cod_cta_mto: "5000000001",
+        cod_lote: "20260001",
+        cod_ticket: "1000000101",
+        nro_serie: "CEL002",
+        cod_tecnico: "100001",
+        cod_isla: "ISL1",
+        fec_mto: "20261003",
+        duracion_real_seg: 3600,
+        tot_act_prog: 3,
+        tot_act_realiz: 3,
+        tot_act_pend: 0,
+        tot_act_fall: 0,
+        mto_repuestos: 113.50,
+        ptr_ult_accion: "0000003",
+        ptr_ult_monitoreo: "0000002",
+        estado_mto: "C",
+        origen: "DEMO"
+      },
+      {
+        cod_cta_mto: "5000000002",
+        cod_lote: "20260001",
+        cod_ticket: "1000000102",
+        nro_serie: "CEL001",
+        cod_tecnico: "100001",
+        cod_isla: "ISL1",
+        fec_mto: "20261003",
+        duracion_real_seg: 3500,
+        tot_act_prog: 3,
+        tot_act_realiz: 3,
+        tot_act_pend: 0,
+        tot_act_fall: 0,
+        mto_repuestos: 0.00,
+        ptr_ult_accion: "0000006",
+        ptr_ult_monitoreo: "0000003",
+        estado_mto: "C",
+        origen: "DEMO"
+      },
+      {
+        cod_cta_mto: "5000000003",
+        cod_lote: "20260003",
+        cod_ticket: "1000000107",
+        nro_serie: "CEL003",
+        cod_tecnico: "100001",
+        cod_isla: "ISL1",
+        fec_mto: "20261025",
+        duracion_real_seg: 0,
+        tot_act_prog: 3,
+        tot_act_realiz: 0,
+        tot_act_pend: 3,
+        tot_act_fall: 0,
+        mto_repuestos: 0.00,
+        ptr_ult_accion: "0000000",
+        ptr_ult_monitoreo: "0000000",
+        estado_mto: "P",
+        origen: "DEMO"
+      }
+    ],
+
+    // Tabla 3.2 BITACORA_ACCIONES_MTO (Cadena simple por PRR, 52 bytes)
+    BITACORA_ACCIONES_MTO: [
+      {
+        prr: "0000001",
+        cod_cta_mto: "5000000001",
+        cod_transaccion: "TRX-01",
+        cod_accion: "ACC-01",
+        fec_hora_fin: "20261003082000000",
+        duracion_seg: 1200,
+        estado_accion: "R",
+        ant_accion_cta: "0000000",
+        es_reproceso: false,
+        cod_isla: "ISL1",
+        cod_tecnico: "100001",
+        observacion: "Apertura térmica sin incidencias.",
+        origen: "DEMO"
+      },
+      {
+        prr: "0000002",
+        cod_cta_mto: "5000000001",
+        cod_transaccion: "TRX-02",
+        cod_accion: "ACC-02",
+        fec_hora_fin: "20261003084500000",
+        duracion_seg: 1500,
+        estado_accion: "R",
+        ant_accion_cta: "0000001",
+        es_reproceso: false,
+        cod_isla: "ISL1",
+        cod_tecnico: "100001",
+        observacion: "Pantalla reemplazada y calibrada.",
+        origen: "DEMO"
+      },
+      {
+        prr: "0000003",
+        cod_cta_mto: "5000000001",
+        cod_transaccion: "TRX-03",
+        cod_accion: "ACC-03",
+        fec_hora_fin: "20261003090000000",
+        duracion_seg: 900,
+        estado_accion: "R",
+        ant_accion_cta: "0000002",
+        es_reproceso: false,
+        cod_isla: "ISL1",
+        cod_tecnico: "100001",
+        observacion: "Prueba de sellado conforme.",
+        origen: "DEMO"
+      },
+      {
+        prr: "0000004",
+        cod_cta_mto: "5000000002",
+        cod_transaccion: "TRX-01",
+        cod_accion: "ACC-01",
+        fec_hora_fin: "20261003092000000",
+        duracion_seg: 1200,
+        estado_accion: "R",
+        ant_accion_cta: "0000000",
+        es_reproceso: false,
+        cod_isla: "ISL1",
+        cod_tecnico: "100001",
+        observacion: "Apertura inicial conforme.",
+        origen: "DEMO"
+      },
+      {
+        prr: "0000005",
+        cod_cta_mto: "5000000002",
+        cod_transaccion: "TRX-02",
+        cod_accion: "ACC-02",
+        fec_hora_fin: "20261003094500000",
+        duracion_seg: 1400,
+        estado_accion: "R",
+        ant_accion_cta: "0000004",
+        es_reproceso: false,
+        cod_isla: "ISL1",
+        cod_tecnico: "100001",
+        observacion: "Montaje de pantalla completado.",
+        origen: "DEMO"
+      },
+      {
+        prr: "0000006",
+        cod_cta_mto: "5000000002",
+        cod_transaccion: "TRX-03",
+        cod_accion: "ACC-03",
+        fec_hora_fin: "20261003100000000",
+        duracion_seg: 900,
+        estado_accion: "R",
+        ant_accion_cta: "0000005",
+        es_reproceso: false,
+        cod_isla: "ISL1",
+        cod_tecnico: "100001",
+        observacion: "Sellado final aprobado.",
+        origen: "DEMO"
+      }
+    ],
+
+    // Tabla 3.3 BITACORA_MONITOREO_SENSORES (Cadena simple por PRR, 53 bytes)
+    BITACORA_MONITOREO_SENSORES: [
+      {
+        prr: "0000001",
+        cod_cta_mto: "5000000001",
+        cod_accion: "ACC-01",
+        cod_regla: "RGL-TEMP",
+        fec_hora_lect: "20261003081500000",
+        lectura_sensor: 62.50,
+        unidad: "°C",
+        valor_umbral: 80.00,
+        estado_lectura: "N",
+        ant_monitoreo: "0000000",
+        origen: "DEMO"
+      },
+      {
+        prr: "0000002",
+        cod_cta_mto: "5000000001",
+        cod_accion: "ACC-03",
+        cod_regla: "RGL-PRES",
+        fec_hora_lect: "20261003085800000",
+        lectura_sensor: 215.00,
+        unidad: "kPa",
+        valor_umbral: 250.00,
+        estado_lectura: "N",
+        ant_monitoreo: "0000001",
+        origen: "DEMO"
+      },
+      {
+        prr: "0000003",
+        cod_cta_mto: "5000000002",
+        cod_accion: "ACC-01",
+        cod_regla: "RGL-TEMP",
+        fec_hora_lect: "20261003091500000",
+        lectura_sensor: 61.00,
+        unidad: "°C",
+        valor_umbral: 80.00,
+        estado_lectura: "N",
+        ant_monitoreo: "0000000",
+        origen: "DEMO"
+      }
+    ],
+
+    // Tabla 3.4 DETALLE_TICKET_REPUESTOS (PK compuesta: cod_cta_mto + cod_repuesto)
+    DETALLE_TICKET_REPUESTOS: [
+      {
+        cod_cta_mto: "5000000001",
+        cod_repuesto: "REP001",
+        cantidad: 1,
+        precio_unit: 95.00,
+        origen: "DEMO"
+      },
+      {
+        cod_cta_mto: "5000000001",
+        cod_repuesto: "REP003",
+        cantidad: 1,
+        precio_unit: 18.50,
+        origen: "DEMO"
+      }
+    ],
+
+    // Históricos de indicadores Batch (PDF 202610)
+    HIST_KPI_PERIODOS: {
+      "202610": {
+        periodo: "202610",
+        origen: "PDF",
+        tiempo: {
+          nota: "Los valores históricos exactos y los rangos de decisión gerencial para HIST_KPI_TIEMPO están pendientes de validar en el diccionario de datos.",
+          pendiente_validacion: true,
+          control: {
+            cerrados_totales: null,
+            dentro_duracion: null,
+            fuera_duracion: null
+          },
+          filas: [
+            { cod_serv: "SRV001", desc_serv: "Cambio de pantalla", duracion_min: 60, dentro_tiempo: null, fuera_tiempo: null, porcentaje: null, nivel: "Pendiente validar", decision: "Pendiente validar" },
+            { cod_serv: "SRV002", desc_serv: "Cambio de batería", duracion_min: 90, dentro_tiempo: null, fuera_tiempo: null, porcentaje: null, nivel: "Pendiente validar", decision: "Pendiente validar" },
+            { cod_serv: "SRV003", desc_serv: "Diagnóstico integral y calibración", duracion_min: 45, dentro_tiempo: null, fuera_tiempo: null, porcentaje: null, nivel: "Pendiente validar", decision: "Pendiente validar" }
+          ]
+        },
+        tecnico: {
+          formula: "Acciones realizadas / (realizadas + fallidas) * 100",
+          rangos: "Alto: >= 95 % | Medio: >= 85 % y < 95 % | Bajo: < 85 %",
+          control: {
+            descargados: 8,
+            excluidos: 2,
+            rechazados: 0,
+            procesados: 6,
+            acciones_totales: 44,
+            realizadas: 40,
+            fallidas: 4
+          },
+          filas: [
+            { cod_tecnico: "100001", nom_tecnico: "Técnico Sénior E01", realizadas: 19, fallidas: 3, efectividad: 86.36, nivel: "Medio" },
+            { cod_tecnico: "100002", nom_tecnico: "Técnico Sénior E02", realizadas: 21, fallidas: 1, efectividad: 95.45, nivel: "Alto" }
+          ]
+        },
+        capacidad: {
+          formula: "Ejecutados / programados * 100",
+          rangos: "Alto: >= 85 % | Medio: >= 60 % y < 85 % | Bajo: < 60 %",
+          control: {
+            lotes_totales: 6,
+            lotes_excluidos: 1,
+            lotes_rechazados: 0,
+            lotes_procesados: 5,
+            programados_totales: 9,
+            ejecutados_totales: 6,
+            no_ejecutados_totales: 3
+          },
+          filas: [
+            { cod_serv: "SRV001", desc_serv: "Cambio de pantalla", ejecutados: 3, programados: 4, aprovechamiento: 75.00, nivel: "Medio" },
+            { cod_serv: "SRV002", desc_serv: "Cambio de batería", ejecutados: 2, programados: 4, aprovechamiento: 50.00, nivel: "Bajo" },
+            { cod_serv: "SRV003", desc_serv: "Diagnóstico integral y calibración", ejecutados: 1, programados: 1, aprovechamiento: 100.00, nivel: "Alto" }
+          ]
+        }
+      }
+    },
+
+    // Metadatos de sesión operativa (no alteran el histórico 202610)
+    ultimaCorridaBatch: null,
+    ultimoComprobanteVenta: null,
+    ultimoCambioLive: null,
+    secuenciaLote: 20260006,
+    secuenciaTicket: 1000000108,
+    secuenciaCuentaMto: 5000000004,
+    secuenciaPrrAccion: 7,
+    secuenciaPrrMonitoreo: 4,
+    secuenciaVenta: 1
+  };
+
+  function createInitialState() {
+    return JSON.parse(JSON.stringify(DEMO_SEED));
+  }
+
+  global.DEMO_META = DEMO_META;
+  global.DEMO_SEED = DEMO_SEED;
+  global.createInitialState = createInitialState;
+})(window);

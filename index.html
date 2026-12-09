@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Módulo Externo — Sistema de Mantenimiento</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Navegación principal">
+      <div class="sidebar-brand">
+        <div class="brand-tag mono">MOD-EXT · v0.1</div>
+        <h1>Sistema de Mantenimiento</h1>
+        <p class="brand-sub">Módulo Externo</p>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <button type="button" class="nav-item active" data-view="catalogos">
+          <span class="nav-index mono">01</span>
+          <span>Catálogos y parámetros</span>
+        </button>
+        <button type="button" class="nav-item" data-view="batch">
+          <span class="nav-index mono">02</span>
+          <span>Batch de generación de tickets</span>
+        </button>
+        <button type="button" class="nav-item" data-view="venta">
+          <span class="nav-index mono">03</span>
+          <span>Venta y reserva online</span>
+        </button>
+        <button type="button" class="nav-item" data-view="taller">
+          <span class="nav-index mono">04</span>
+          <span>Trazabilidad en taller</span>
+        </button>
+        <button type="button" class="nav-item" data-view="consulta">
+          <span class="nav-index mono">05</span>
+          <span>Consulta crítica</span>
+        </button>
+        <button type="button" class="nav-item" data-view="indicadores">
+          <span class="nav-index mono">06</span>
+          <span>Indicadores</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="legend-block">
+          <div class="legend-title">Referencia de datos</div>
+          <div class="legend-row">
+            <span class="badge badge-pdf">Ref. PDF</span>
+            <span>Registro base de la guía</span>
+          </div>
+          <div class="legend-row">
+            <span class="badge badge-demo">Demo aux.</span>
+            <span>Dato auxiliar de ensayo</span>
+          </div>
+          <div class="legend-row">
+            <span class="badge badge-pending">Pendiente validar</span>
+            <span>Diccionario / diseño lógico</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-title-group">
+          <h2 id="view-title">Catálogos y parámetros</h2>
+          <p id="view-subtitle" class="topbar-sub">Consulta de catálogos operativos, etapas de protocolos, reglas y políticas</p>
+        </div>
+        <div class="topbar-actions">
+          <div class="status-pill">
+            <span class="status-label">Canal activo</span>
+            <span id="topbar-canal" class="mono strong">CAN1A</span>
+            <span class="sep">·</span>
+            <span class="status-label">Corr.</span>
+            <span id="topbar-corr" class="mono">0000001</span>
+          </div>
+          <div class="status-pill">
+            <span class="status-label">Fecha demo</span>
+            <span id="topbar-fecha" class="mono">20261025</span>
+          </div>
+          <button type="button" id="btn-reset-demo" class="btn btn-ghost btn-sm" title="Restaurar estado inicial de la demo">
+            Restablecer demo
+          </button>
+        </div>
+      </header>
+
+      <div id="global-toast" class="toast-region" aria-live="polite"></div>
+
+      <main class="content-area">
+        <!-- 1. CATÁLOGOS Y PARÁMETROS -->
+        <section id="view-catalogos" class="view-panel active" aria-labelledby="view-title">
+          <div class="tabs-bar" id="catalogos-tabs">
+            <button type="button" class="tab-btn active" data-tab="servicios">Servicios</button>
+            <button type="button" class="tab-btn" data-tab="repuestos">Repuestos</button>
+            <button type="button" class="tab-btn" data-tab="protocolos">Protocolos</button>
+            <button type="button" class="tab-btn" data-tab="reglas">Reglas y políticas</button>
+          </div>
+          <div id="catalogos-body" class="tab-content"></div>
+        </section>
+
+        <!-- 2. BATCH DE GENERACIÓN DE TICKETS -->
+        <section id="view-batch" class="view-panel">
+          <div id="batch-body"></div>
+        </section>
+
+        <!-- 3. VENTA Y RESERVA ONLINE -->
+        <section id="view-venta" class="view-panel">
+          <div id="venta-body"></div>
+        </section>
+
+        <!-- 4. TRAZABILIDAD EN TALLER -->
+        <section id="view-taller" class="view-panel">
+          <div id="taller-body"></div>
+        </section>
+
+        <!-- 5. CONSULTA CRÍTICA -->
+        <section id="view-consulta" class="view-panel">
+          <div id="consulta-body"></div>
+        </section>
+
+        <!-- 6. INDICADORES -->
+        <section id="view-indicadores" class="view-panel">
+          <div id="indicadores-body"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+</body>
+</html>
