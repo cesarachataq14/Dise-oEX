@@ -137,7 +137,7 @@
       canalActivo: WEB_CANAL_CODE,
       tipo_doc: "01",
       cod_cliente: "",
-      fecha_deseada: getLimaTomorrowYmd(),
+      fecha_deseada: "",
       cod_serv: "",
       nro_serie: "",
       cod_familia: "",
@@ -412,21 +412,29 @@
         prrMax = Math.max(prrMax, parseInt(savedState.BITACORA_ACCIONES_MTO[api].prr, 10) || 0);
       }
 
-      var demoLoteIds = ["20260004", "20260006", "20260007", "20260101", "20260102", "20260103", "20260104", "20260105"];
-      var tomorrowDemo = getLimaTomorrowYmd();
+      var demoLoteIds = ["20260004", "20260006", "20260007", "20260101", "20260102", "20260103", "20260104", "20260105", "20260106", "20260107"];
       var todayDemo = getLimaTodayYmd();
-      var futureDemoIds = { "20260101": true, "20260102": true, "20260103": true, "20260104": true, "20260105": true };
+      var futureDemoOffsets = {
+        "20260101": 1,
+        "20260102": 1,
+        "20260103": 1,
+        "20260104": 1,
+        "20260105": 1,
+        "20260106": 3,
+        "20260107": 3
+      };
       for (var dl = 0; dl < demoLoteIds.length; dl++) {
         var dlId = demoLoteIds[dl];
         var seedLote = seed.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === dlId; });
         if (!seedLote) continue;
         if (loteIndex[dlId]) {
-          if (futureDemoIds[dlId]) {
+          if (futureDemoOffsets[dlId]) {
             var existingLote = savedState.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === dlId; });
+            var targetFutureYmd = typeof global.getLimaDateYmd === "function" ? global.getLimaDateYmd(futureDemoOffsets[dlId]) : getLimaTomorrowYmd();
             if (existingLote && existingLote.tot_res === 0 && existingLote.tot_vend === 0 && existingLote.tot_disp === 1 && existingLote.fecha <= todayDemo) {
-              existingLote.fecha = tomorrowDemo;
+              existingLote.fecha = targetFutureYmd;
               var existingTk = savedState.MAESTRA_TICKETS.find(function (t) { return t.cod_lote === dlId && t.estado_ticket === "D"; });
-              if (existingTk) existingTk.fecha = tomorrowDemo;
+              if (existingTk) existingTk.fecha = targetFutureYmd;
               changed = true;
             }
           }
@@ -514,7 +522,7 @@
     if (sess.role === "cliente") {
       ui.venta.tipo_doc = "01";
       ui.venta.cod_cliente = "";
-      ui.venta.fecha_deseada = getLimaTomorrowYmd();
+      ui.venta.fecha_deseada = "";
       ui.venta.nro_serie = "";
       ui.venta.cod_familia = "";
       ui.venta.cod_serv = "";
@@ -694,7 +702,7 @@
     ui.batchLoteSeleccionado = "";
     ui.venta.tipo_doc = "01";
     ui.venta.cod_cliente = "";
-    ui.venta.fecha_deseada = getLimaTomorrowYmd();
+    ui.venta.fecha_deseada = "";
     ui.venta.nro_serie = "";
     ui.venta.cod_familia = "";
     ui.venta.cod_serv = "";
@@ -1613,6 +1621,39 @@
     });
   }
 
+  function getAvailableLotsForService(codServ, fechaYmdOptional) {
+    var srvCode = String(codServ || "").trim();
+    if (!srvCode) return [];
+    var minYmd = getLimaTomorrowYmd();
+    var targetFecha = normalizeDateInput(fechaYmdOptional || "");
+    if (targetFecha && validateFutureDateLima(targetFecha)) return [];
+
+    var matched = state.MAESTRA_LOTE_TICKETS.filter(function (l) {
+      if (l.cod_serv !== srvCode || l.tot_disp <= 0 || l.fecha < minYmd) return false;
+      if (targetFecha && l.fecha !== targetFecha) return false;
+      return state.MAESTRA_TICKETS.some(function (t) {
+        return t.cod_lote === l.cod_lote && t.estado_ticket === "D";
+      });
+    });
+
+    matched.sort(function (a, b) {
+      if (a.fecha !== b.fecha) return a.fecha < b.fecha ? -1 : 1;
+      if (a.hora_inicio !== b.hora_inicio) return a.hora_inicio < b.hora_inicio ? -1 : 1;
+      return String(a.cod_lote).localeCompare(String(b.cod_lote));
+    });
+
+    return matched.map(function (lote) {
+      var ticketsDisp = state.MAESTRA_TICKETS.filter(function (t) {
+        return t.cod_lote === lote.cod_lote && t.estado_ticket === "D";
+      });
+      return {
+        lote: lote,
+        coincide_fecha: !!targetFecha,
+        tickets_disponibles: ticketsDisp
+      };
+    });
+  }
+
   function getQuote(params) {
     var tipoDoc = String(params.tipo_doc || "01").trim();
     var codCliente = String(params.cod_cliente || "").trim();
@@ -1623,8 +1664,10 @@
 
     var docErr = validateVentaDocument(tipoDoc, codCliente);
     if (docErr) return { ok: false, error: docErr };
-    var dateErr = validateFutureDateLima(fechaDeseada);
-    if (dateErr) return { ok: false, error: dateErr };
+    if (fechaDeseada) {
+      var dateErr = validateFutureDateLima(fechaDeseada);
+      if (dateErr) return { ok: false, error: dateErr };
+    }
 
     var isClienteSession = !!(currentSession && currentSession.role === "cliente");
     var ownerTipo = isClienteSession ? currentSession.tipo_doc : tipoDoc;
@@ -1697,23 +1740,7 @@
       };
     }
 
-    var lotesExactos = state.MAESTRA_LOTE_TICKETS.filter(function (l) {
-      if (l.cod_serv !== servicio.cod_serv || l.fecha !== fechaDeseada || l.tot_disp <= 0) return false;
-      return state.MAESTRA_TICKETS.some(function (t) {
-        return t.cod_lote === l.cod_lote && t.estado_ticket === "D";
-      });
-    });
-
-    var lotesConTickets = lotesExactos.map(function (lote) {
-      var ticketsDisp = state.MAESTRA_TICKETS.filter(function (t) {
-        return t.cod_lote === lote.cod_lote && t.estado_ticket === "D";
-      });
-      return {
-        lote: lote,
-        coincide_fecha: true,
-        tickets_disponibles: ticketsDisp
-      };
-    });
+    var lotesConTickets = getAvailableLotsForService(servicio.cod_serv, fechaDeseada);
 
     var firma = buildQuoteSignature({
       tipo_doc: tipoDoc,
@@ -1751,6 +1778,7 @@
         nro_serie: serieElegida,
         cod_familia: familiaElegida,
         fecha_deseada: fechaDeseada,
+        sin_fecha: !fechaDeseada,
         servicio: servicio,
         coincidencia_exacta: lotesConTickets.length > 0,
         lotes_disponibles: lotesConTickets,
@@ -3124,19 +3152,38 @@
     return String(estadoTrx || "—");
   }
 
+  function getSessionClientName(sess) {
+    if (!sess) return "";
+    if (sess.displayName) return sess.displayName;
+    if (sess.role === "cliente" && state && Array.isArray(state.MAESTRA_CLIENTES)) {
+      var cliRec = state.MAESTRA_CLIENTES.find(function (c) {
+        return c.tipo_doc === sess.tipo_doc && c.cod_cliente === sess.cod_cliente;
+      });
+      if (cliRec && cliRec.razon_nombre) return cliRec.razon_nombre;
+    }
+    return sess.label || "";
+  }
+
   function renderTopbar() {
     var libre = getNextFreeCorrelative(state, WEB_CANAL_CODE);
     var elCorr = document.getElementById("topbar-corr");
     var elCorrPill = document.getElementById("topbar-corr-pill");
     var elFecha = document.getElementById("topbar-fecha");
+    var elProfileLabel = document.getElementById("topbar-profile-label");
     var elProfile = document.getElementById("topbar-profile");
     if (elCorr) elCorr.textContent = libre ? libre.corr : "Agotado";
     if (elCorrPill) elCorrPill.hidden = !(currentSession && currentSession.role === "operario");
     if (elFecha) elFecha.textContent = formatDateDisplay(global.DEMO_META.fechaDemo);
     if (elProfile) {
-      elProfile.textContent = currentSession
-        ? (currentSession.label + (currentSession.cod_cliente ? " (" + currentSession.cod_cliente + ")" : ""))
-        : "—";
+      if (currentSession && currentSession.role === "cliente") {
+        if (elProfileLabel) elProfileLabel.textContent = "Cuenta:";
+        elProfile.textContent = getSessionClientName(currentSession);
+        if (elProfile.classList && typeof elProfile.classList.toggle === "function") elProfile.classList.toggle("mono", false);
+      } else {
+        if (elProfileLabel) elProfileLabel.textContent = "Perfil";
+        elProfile.textContent = currentSession ? currentSession.label : "—";
+        if (elProfile.classList && typeof elProfile.classList.toggle === "function") elProfile.classList.toggle("mono", true);
+      }
     }
 
     var meta = VIEW_META[ui.activeView];
@@ -4020,34 +4067,38 @@
     var cotHtml = "";
     if (v.cotizacion) {
       var q = v.cotizacion;
-      var recHtml = q.recomendaciones.length
-        ? q.recomendaciones.map(function (r) {
-          return '<div class="callout callout-warn"><strong>Recomendación preventiva:</strong> ' + esc(r.mensaje) + '</div>';
-        }).join("")
-        : "";
 
       var equipoDetalleHtml = esc(q.nro_serie) +
         (q.activo_seleccionado && q.activo_seleccionado.modelo
           ? ' <span class="subtle">(' + esc(q.activo_seleccionado.modelo + " · " + getFamilyName(state, q.cod_familia)) + ')</span>'
           : ' <span class="subtle">(' + esc(getFamilyName(state, q.cod_familia)) + ')</span>');
 
+      var sinHorariosMsg = q.sin_fecha
+        ? "Por ahora no hay fechas disponibles para este servicio"
+        : "No hay horarios disponibles para esta fecha. Elige otra fecha para volver a cotizar";
+
       var lotesDispHtml = q.lotes_disponibles.length === 0
-        ? '<div class="callout callout-warn" id="venta-sin-horarios">No hay horarios disponibles para esta fecha. Elige otra fecha para volver a cotizar</div>' +
+        ? '<div class="callout callout-warn" id="venta-sin-horarios">' + esc(sinHorariosMsg) + '</div>' +
           '<div class="btn-row"><button type="button" id="btn-reservar-sin-turno" class="btn btn-primary btn-sm" disabled>Reservar turno</button></div>'
         : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>Lote</th><th>Fecha</th><th>Horario</th><th class="num">Cupos disponibles</th><th>Disponibilidad</th><th>Acción</th></tr></thead><tbody>' +
           q.lotes_disponibles.map(function (item) {
             var l = item.lote;
+            var dispTag = q.sin_fecha ? "Disponible" : "Fecha deseada";
             return (
               '<tr>' +
               '<td class="mono strong">' + esc(l.cod_lote) + '</td>' +
               '<td class="mono">' + esc(formatDateDisplay(l.fecha)) + '</td>' +
               '<td class="mono">' + formatHourRangeDisplay(l.hora_inicio, l.hora_fin) + '</td>' +
               '<td class="num strong">' + l.tot_disp + '</td>' +
-              '<td><span class="badge badge-ok">Fecha deseada</span></td>' +
-              '<td><button type="button" class="btn btn-primary btn-sm btn-reservar-lote" data-lote="' + esc(l.cod_lote) + '"' + (v.cotizacionInvalida ? ' disabled' : '') + '>Reservar turno</button></td>' +
+              '<td><span class="badge badge-ok">' + dispTag + '</span></td>' +
+              '<td><button type="button" class="btn btn-primary btn-sm btn-reservar-lote" data-lote="' + esc(l.cod_lote) + '" data-fecha="' + esc(l.fecha) + '"' + (v.cotizacionInvalida ? ' disabled' : '') + '>Reservar turno</button></td>' +
               '</tr>'
             );
           }).join("") + '</tbody></table></div>';
+
+      var horariosSubtitulo = q.sin_fecha
+        ? '<strong>Próximas fechas y horarios disponibles</strong> <span class="subtle">(ordenados de la más cercana a la más lejana)</span>'
+        : '<strong>Horarios disponibles</strong> <span class="subtle">(fecha deseada: <span class="mono">' + esc(formatDateDisplay(q.fecha_deseada)) + '</span>)</span>';
 
       cotHtml =
         '<div class="card" id="venta-cotizacion-box">' +
@@ -4059,7 +4110,6 @@
         '<div id="venta-cot-invalid-banner" class="callout callout-danger" style="display:' + (v.cotizacionInvalida ? "block" : "none") + '">' +
         '<strong>Cotización desactualizada:</strong> cambiaste el documento, la fecha, el equipo o el servicio. Vuelve a hacer clic en <strong>Cotizar</strong> para habilitar la reserva.' +
         '</div>' +
-        recHtml +
         '<div class="kv-grid" style="margin-bottom:10px">' +
         '<div class="kv-item"><span class="kv-label">Número de serie</span><span class="kv-val mono strong">' + equipoDetalleHtml + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">Categoría del equipo</span><span class="kv-val">' + esc(getFamilyName(state, q.cod_familia)) + '</span></div>' +
@@ -4067,7 +4117,7 @@
         '<div class="kv-item"><span class="kv-label">Tarifa</span><span class="kv-val mono strong">' + esc(formatMoney(q.servicio.tarifa)) + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">Duración estimada</span><span class="kv-val mono strong">' + q.servicio.duracion_min + ' min</span></div>' +
         '</div>' +
-        '<div style="margin-bottom:6px"><strong>Horarios disponibles</strong> <span class="subtle">(fecha deseada: <span class="mono">' + esc(formatDateDisplay(q.fecha_deseada)) + '</span>)</span></div>' +
+        '<div style="margin-bottom:6px">' + horariosSubtitulo + '</div>' +
         lotesDispHtml +
         '</div></div>';
     }
@@ -4105,8 +4155,20 @@
 
     var docInlineErr = v.cod_cliente ? validateVentaDocument(v.tipo_doc, v.cod_cliente) : "";
     var tomorrowIso = getLimaTomorrowIso();
-    var fechaIsoVal = formatDateIso(v.fecha_deseada) || tomorrowIso;
-    var fechaInlineErr = validateFutureDateLima(v.fecha_deseada) || "";
+    var fechaIsoVal = v.fecha_deseada ? formatDateIso(v.fecha_deseada) : "";
+    var fechaInlineErr = v.fecha_deseada ? (validateFutureDateLima(v.fecha_deseada) || "") : "";
+    var fechaStatusText = "";
+    var fechaStatusColor = "#15803d";
+    if (v.cod_serv && v.fecha_deseada && !fechaInlineErr) {
+      var availPreview = getAvailableLotsForService(v.cod_serv, v.fecha_deseada);
+      if (availPreview.length > 0) {
+        fechaStatusText = "Hay horarios disponibles para esta fecha";
+        fechaStatusColor = "#15803d";
+      } else {
+        fechaStatusText = "No hay horarios disponibles para esta fecha";
+        fechaStatusColor = "#b45309";
+      }
+    }
 
     var serieSelectHtml =
       '<select id="venta-serie" class="mono">' +
@@ -4151,10 +4213,7 @@
 
     body.innerHTML =
       '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Cotización y reserva</h3>' +
-      '<div class="btn-row">' +
-      '<span class="counter-chip">' + esc((currentSession && currentSession.displayName ? "Cuenta: " + currentSession.displayName : "")) + '</span>' +
-      '</div></div>' +
+      '<div class="card-header"><h3 class="card-title">Cotización y reserva</h3></div>' +
       '<div class="card-body">' +
       '<div class="form-grid" id="venta-form-grid">' +
       '<div class="field"><label for="venta-tipodoc">Tipo de documento</label><select id="venta-tipodoc">' +
@@ -4163,7 +4222,6 @@
       '<option value="04"' + (v.tipo_doc === "04" ? " selected" : "") + '>Carné de extranjería</option>' +
       '</select></div>' +
       '<div class="field"><label for="venta-cliente">Número de documento</label><input id="venta-cliente" class="mono" type="text" inputmode="numeric" placeholder="' + esc(docPlaceholder) + '" value="' + esc(v.cod_cliente) + '"><div id="venta-doc-error" class="subtle" style="color:#b91c1c;margin-top:2px">' + esc(docInlineErr || "") + '</div></div>' +
-      '<div class="field"><label for="venta-fecha">Fecha deseada</label><input id="venta-fecha" class="mono" type="date" min="' + esc(tomorrowIso) + '" value="' + esc(fechaIsoVal) + '"><div id="venta-fecha-error" class="subtle" style="color:#b91c1c;margin-top:2px">' + esc(fechaInlineErr) + '</div></div>' +
       '<div class="field"><label for="venta-serie">Número de serie</label>' + serieSelectHtml + '</div>' +
       '<div class="field"><label>Categoría del equipo</label><div id="venta-familia-text" class="readonly-field-box' + (activoMatch ? '' : ' muted') + '">' + esc(categoriaDisplay) + '</div></div>' +
       '<div class="field"><label for="venta-serv">Servicio</label><select id="venta-serv"' + (ventaServiciosFiltrados.length === 0 ? ' disabled' : '') + '>' +
@@ -4174,6 +4232,7 @@
           }).join("")
         : '<option value="">Elige un equipo primero</option>') +
       '</select></div>' +
+      '<div class="field"><label for="venta-fecha">Fecha deseada (opcional)</label><input id="venta-fecha" class="mono" type="date" min="' + esc(tomorrowIso) + '" value="' + esc(fechaIsoVal) + '"><div id="venta-fecha-error" class="subtle" style="color:#b91c1c;margin-top:2px">' + esc(fechaInlineErr) + '</div><div id="venta-fecha-status" class="subtle" style="color:' + fechaStatusColor + ';margin-top:2px;font-weight:500">' + esc(fechaStatusText) + '</div></div>' +
       '</div>' +
       incompatibleHtml +
       '<div class="btn-row" style="margin-top:12px">' +
@@ -4251,9 +4310,23 @@
 
     function updateFechaFeedback() {
       var errEl = document.getElementById("venta-fecha-error");
-      if (!errEl) return;
-      var msg = validateFutureDateLima(ui.venta.fecha_deseada);
-      errEl.textContent = msg || "";
+      var statusEl = document.getElementById("venta-fecha-status");
+      var msg = ui.venta.fecha_deseada ? validateFutureDateLima(ui.venta.fecha_deseada) : "";
+      if (errEl) errEl.textContent = msg || "";
+      if (statusEl) {
+        if (ui.venta.cod_serv && ui.venta.fecha_deseada && !msg) {
+          var avail = getAvailableLotsForService(ui.venta.cod_serv, ui.venta.fecha_deseada);
+          if (avail.length > 0) {
+            statusEl.textContent = "Hay horarios disponibles para esta fecha";
+            statusEl.style.color = "#15803d";
+          } else {
+            statusEl.textContent = "No hay horarios disponibles para esta fecha";
+            statusEl.style.color = "#b45309";
+          }
+        } else {
+          statusEl.textContent = "";
+        }
+      }
     }
 
     function applySeriesTransition(nextSerieRaw) {
@@ -4311,6 +4384,7 @@
     document.getElementById("venta-serv").onchange = function () {
       syncFieldsFromDom();
       if (ui.venta.cod_serv) ui.venta.servicioIncompatibleMsg = "";
+      updateFechaFeedback();
       invalidateQuoteStrict();
       var incEl = document.getElementById("venta-servicio-incompatible");
       if (incEl && ui.venta.cod_serv) incEl.style.display = "none";
@@ -4336,7 +4410,12 @@
         ui.venta.cotizacionInvalida = false;
         ui.venta.servicioIncompatibleMsg = "";
         if (qRes.cotizacion.lotes_disponibles.length === 0) {
-          showToast("No hay horarios disponibles para esta fecha. Elige otra fecha para volver a cotizar.", "warn");
+          showToast(
+            qRes.cotizacion.sin_fecha
+              ? "Por ahora no hay fechas disponibles para este servicio."
+              : "No hay horarios disponibles para esta fecha. Elige otra fecha para volver a cotizar.",
+            "warn"
+          );
         } else {
           showToast("Cotización vigente (solo lectura).", "info");
         }
@@ -4353,13 +4432,14 @@
           return;
         }
         var codLote = this.getAttribute("data-lote");
+        var fechaTurno = this.getAttribute("data-fecha") || ui.venta.cotizacion.fecha_deseada;
         var res = reserveTicket({
           cod_canal: WEB_CANAL_CODE,
           cod_lote: codLote,
           tipo_doc: ui.venta.cotizacion.tipo_doc,
           cod_cliente: ui.venta.cotizacion.cod_cliente,
           nro_serie: ui.venta.cotizacion.nro_serie,
-          fecha_deseada: ui.venta.cotizacion.fecha_deseada,
+          fecha_deseada: fechaTurno,
           cod_serv: ui.venta.cotizacion.servicio ? ui.venta.cotizacion.servicio.cod_serv : ""
         });
         if (!res.ok) {
@@ -5661,6 +5741,7 @@
     updateService: updateService,
     toggleServiceStatus: toggleServiceStatus,
     runBatch: runBatch,
+    getAvailableLotsForService: getAvailableLotsForService,
     getQuote: getQuote,
     validateVentaDocument: validateVentaDocument,
     validateFutureDateLima: validateFutureDateLima,

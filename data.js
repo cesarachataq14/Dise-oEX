@@ -2177,20 +2177,24 @@
     secuenciaVenta: 1
   };
 
-  function buildFutureDemoEntries(fechaYmd) {
+  function buildFutureDemoEntries(tomorrowYmd, plus3Ymd) {
+    var fechaMañana = tomorrowYmd || getLimaDateYmd(1);
+    var fechaMas3 = plus3Ymd || getLimaDateYmd(3);
     var specs = [
-      { cod_lote: "20260101", cod_ticket: "1000000201", cod_serv: "SRV001", cod_isla: "ISL1", cod_tecnico: "100001", hora_inicio: "0900", hora_fin: "1000", maq: "Estación térmica IR-200 / Cámara P-300" },
-      { cod_lote: "20260102", cod_ticket: "1000000202", cod_serv: "SRV002", cod_isla: "ISL1", ruta_islas: "ISL1 -> ISL3", cod_tecnico: "100002", hora_inicio: "1000", hora_fin: "1130", maq: "Estación MS-90 / Cámara P-300" },
-      { cod_lote: "20260103", cod_ticket: "1000000203", cod_serv: "SRV003", cod_isla: "ISL2", cod_tecnico: "100001", hora_inicio: "0800", hora_fin: "0845", maq: "Analizador AL-40 / Cámara P-300" },
-      { cod_lote: "20260104", cod_ticket: "1000000204", cod_serv: "SRVL01", cod_isla: "ISL2", cod_tecnico: "100003", hora_inicio: "1400", hora_fin: "1500", maq: "Estación térmica IR-200 / Kit ESD" },
-      { cod_lote: "20260105", cod_ticket: "1000000205", cod_serv: "SRVL03", cod_isla: "ISL1", cod_tecnico: "100003", hora_inicio: "1530", hora_fin: "1620", maq: "Kit ESD / Probador teclado laptop" }
+      { cod_lote: "20260101", cod_ticket: "1000000201", cod_serv: "SRV001", fecha: fechaMañana, cod_isla: "ISL1", cod_tecnico: "100001", hora_inicio: "0900", hora_fin: "1000", maq: "Estación térmica IR-200 / Cámara P-300" },
+      { cod_lote: "20260102", cod_ticket: "1000000202", cod_serv: "SRV002", fecha: fechaMañana, cod_isla: "ISL1", ruta_islas: "ISL1 -> ISL3", cod_tecnico: "100002", hora_inicio: "1000", hora_fin: "1130", maq: "Estación MS-90 / Cámara P-300" },
+      { cod_lote: "20260103", cod_ticket: "1000000203", cod_serv: "SRV003", fecha: fechaMañana, cod_isla: "ISL2", cod_tecnico: "100001", hora_inicio: "0800", hora_fin: "0845", maq: "Analizador AL-40 / Cámara P-300" },
+      { cod_lote: "20260104", cod_ticket: "1000000204", cod_serv: "SRVL01", fecha: fechaMañana, cod_isla: "ISL2", cod_tecnico: "100003", hora_inicio: "1400", hora_fin: "1500", maq: "Estación térmica IR-200 / Kit ESD" },
+      { cod_lote: "20260105", cod_ticket: "1000000205", cod_serv: "SRVL03", fecha: fechaMañana, cod_isla: "ISL1", cod_tecnico: "100003", hora_inicio: "1530", hora_fin: "1620", maq: "Kit ESD / Probador teclado laptop" },
+      { cod_lote: "20260106", cod_ticket: "1000000206", cod_serv: "SRV001", fecha: fechaMas3, cod_isla: "ISL1", cod_tecnico: "100001", hora_inicio: "1000", hora_fin: "1100", maq: "Estación térmica IR-200 / Cámara P-300" },
+      { cod_lote: "20260107", cod_ticket: "1000000207", cod_serv: "SRVL01", fecha: fechaMas3, cod_isla: "ISL2", cod_tecnico: "100003", hora_inicio: "1100", hora_fin: "1200", maq: "Estación térmica IR-200 / Kit ESD" }
     ];
     return {
       lotes: specs.map(function (sp) {
         return {
           cod_lote: sp.cod_lote,
           cod_serv: sp.cod_serv,
-          fecha: fechaYmd,
+          fecha: sp.fecha,
           hora_inicio: sp.hora_inicio,
           hora_fin: sp.hora_fin,
           tot_prog: 1,
@@ -2210,7 +2214,7 @@
           cod_ticket: sp.cod_ticket,
           cod_isla: sp.cod_isla,
           cod_tecnico: sp.cod_tecnico,
-          fecha: fechaYmd,
+          fecha: sp.fecha,
           hora_inicio: sp.hora_inicio,
           hora_fin: sp.hora_fin,
           tip_cola: "N",
@@ -2228,11 +2232,12 @@
   function createInitialState() {
     var base = JSON.parse(JSON.stringify(DEMO_SEED));
     var tomorrowYmd = getLimaDateYmd(1);
-    var future = buildFutureDemoEntries(tomorrowYmd);
+    var plus3Ymd = getLimaDateYmd(3);
+    var future = buildFutureDemoEntries(tomorrowYmd, plus3Ymd);
     for (var i = 0; i < future.lotes.length; i++) base.MAESTRA_LOTE_TICKETS.push(future.lotes[i]);
     for (var j = 0; j < future.tickets.length; j++) base.MAESTRA_TICKETS.push(future.tickets[j]);
-    base.secuenciaLote = Math.max(Number(base.secuenciaLote || 0), 20260106);
-    base.secuenciaTicket = Math.max(Number(base.secuenciaTicket || 0), 1000000206);
+    base.secuenciaLote = Math.max(Number(base.secuenciaLote || 0), 20260108);
+    base.secuenciaTicket = Math.max(Number(base.secuenciaTicket || 0), 1000000208);
     return base;
   }
 
