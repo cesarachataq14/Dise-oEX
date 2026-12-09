@@ -2,6 +2,7 @@
   "use strict";
 
   var STORAGE_KEY = "mod_ext_mto_state_v4";
+  var WEB_CANAL_CODE = "CAN1A";
 
   var VIEW_META = {
     catalogos: {
@@ -48,7 +49,7 @@
     },
     batchLoteSeleccionado: "",
     venta: {
-      canalActivo: "CAN1A",
+      canalActivo: WEB_CANAL_CODE,
       tipo_doc: "01",
       cod_cliente: "45892134",
       fecha_deseada: "20261025",
@@ -59,8 +60,7 @@
       cotizacionFirma: "",
       cotizacionInvalida: false,
       liveViewerOpen: false,
-      liveTab: "lotes",
-      liveCanalFilter: "TODOS"
+      liveTab: "lotes"
     },
     taller: {
       busqueda: "1000000107",
@@ -165,6 +165,18 @@
         if (!srvIndex[srv.cod_serv]) {
           savedState.CATALOGO_SERVICIOS.push(clone(srv));
           srvIndex[srv.cod_serv] = true;
+          changed = true;
+        }
+      }
+      // Normalizar tipos de mantenimiento en servicios guardados (solo P y C) y reclasificar SRV004
+      for (var si = 0; si < savedState.CATALOGO_SERVICIOS.length; si++) {
+        var sSaved = savedState.CATALOGO_SERVICIOS[si];
+        if (sSaved.cod_tipo_mant === "E") {
+          sSaved.cod_tipo_mant = "C";
+          changed = true;
+        }
+        if (sSaved.cod_serv === "SRV004" && sSaved.desc_serv === "Atención de emergencia por cortocircuito") {
+          sSaved.desc_serv = "Atención correctiva por cortocircuito";
           changed = true;
         }
       }
@@ -757,8 +769,8 @@
     var estado = String(params.estado || "A").trim().toUpperCase();
 
     if (!descServ) return { ok: false, error: "La descripción del servicio no puede estar vacía." };
-    if (codTipo !== "P" && codTipo !== "C" && codTipo !== "E") {
-      return { ok: false, error: "Tipo de mantenimiento inválido (use P, C o E)." };
+    if (codTipo !== "P" && codTipo !== "C") {
+      return { ok: false, error: "Tipo de mantenimiento inválido (use P · Preventivo o C · Correctivo)." };
     }
     if (isNaN(duracionMin) || duracionMin <= 0) {
       return { ok: false, error: "La duración en minutos debe ser mayor a 0." };
@@ -1196,7 +1208,7 @@
   }
 
   function reserveTicket(params) {
-    var codCanal = String(params.cod_canal || "").trim();
+    var codCanal = String((params && params.cod_canal) || WEB_CANAL_CODE).trim() || WEB_CANAL_CODE;
     var codLote = String(params.cod_lote || "").trim();
     var tipoDoc = String(params.tipo_doc || "01").trim();
     var codCliente = String(params.cod_cliente || "").trim();
@@ -1211,7 +1223,7 @@
       if (!filaLibre) {
         return {
           ok: false,
-          error: "El canal " + codCanal + " agotó sus filas libres preformateadas en BITACORA_MOV_CANAL. Operación sin aplicar."
+          error: "Se agotaron los correlativos libres disponibles en bitácora. Operación sin aplicar."
         };
       }
 
@@ -1261,7 +1273,7 @@
   }
 
   function confirmPayment(params) {
-    var codCanal = String(params.cod_canal || "").trim();
+    var codCanal = String((params && params.cod_canal) || WEB_CANAL_CODE).trim() || WEB_CANAL_CODE;
     var codTicket = String(params.cod_ticket || "").trim();
 
     return commitTransaction(function (draft) {
@@ -1278,7 +1290,7 @@
       if (!filaLibre) {
         return {
           ok: false,
-          error: "El canal " + codCanal + " agotó sus filas libres preformateadas en BITACORA_MOV_CANAL. Pago no aplicado."
+          error: "Se agotaron los correlativos libres disponibles en bitácora. Pago no aplicado."
         };
       }
 
@@ -1367,7 +1379,7 @@
   }
 
   function cancelTicket(params) {
-    var codCanal = String(params.cod_canal || "").trim();
+    var codCanal = String((params && params.cod_canal) || WEB_CANAL_CODE).trim() || WEB_CANAL_CODE;
     var codTicket = String(params.cod_ticket || "").trim();
 
     return commitTransaction(function (draft) {
@@ -1410,7 +1422,7 @@
       if (!filaLibre) {
         return {
           ok: false,
-          error: "El canal " + codCanal + " agotó sus filas libres preformateadas en BITACORA_MOV_CANAL. Anulación no aplicada."
+          error: "Se agotaron los correlativos libres disponibles en bitácora. Anulación no aplicada."
         };
       }
 
@@ -2137,13 +2149,18 @@
       '</div>';
   }
 
+  function formatMovementStateLabel(estadoTrx) {
+    if (estadoTrx === "L") return "L · Libre";
+    if (estadoTrx === "R") return "R · Reservado";
+    if (estadoTrx === "V") return "V · Vendido";
+    if (estadoTrx === "A") return "A · Anulado";
+    return String(estadoTrx || "—");
+  }
+
   function renderTopbar() {
-    var canal = ui.venta.canalActivo;
-    var libre = getNextFreeCorrelative(state, canal);
-    var elCanal = document.getElementById("topbar-canal");
+    var libre = getNextFreeCorrelative(state, WEB_CANAL_CODE);
     var elCorr = document.getElementById("topbar-corr");
     var elFecha = document.getElementById("topbar-fecha");
-    if (elCanal) elCanal.textContent = canal;
     if (elCorr) elCorr.textContent = libre ? libre.corr : "Agotado";
     if (elFecha) elFecha.textContent = formatDateDisplay(global.DEMO_META.fechaDemo);
 
@@ -2187,6 +2204,7 @@
 
     if (ui.catalogosTab === "servicios") {
       var f = ui.filtrosServicios;
+      if (f.tipo !== "" && f.tipo !== "P" && f.tipo !== "C") f.tipo = "";
       var filtrados = state.CATALOGO_SERVICIOS.filter(function (s) {
         if (f.familia && s.cod_familia !== f.familia) return false;
         if (f.tipo && s.cod_tipo_mant !== f.tipo) return false;
@@ -2196,7 +2214,7 @@
         return true;
       });
 
-      var tipoLabel = { P: "Preventivo (P)", C: "Correctivo (C)", E: "Emergencia (E)" };
+      var tipoLabel = { P: "Preventivo (P)", C: "Correctivo (C)" };
       var rows = filtrados.map(function (s) {
         var metricaTxt = s.valor_metrica ? (s.valor_metrica + " " + s.unidad_metrica) : s.unidad_metrica;
         var toggleLabel = s.estado === "A" ? "Baja lógica" : "Reactivar";
@@ -2205,7 +2223,7 @@
           '<td class="mono strong">' + esc(s.cod_serv) + '</td>' +
           '<td>' + esc(s.desc_serv) + (s.flujo_esp ? '<div class="subtle">Ruta: <span class="mono">' + esc(s.flujo_esp) + '</span></div>' : '') + '</td>' +
           '<td class="mono">' + esc(s.cod_familia) + '</td>' +
-          '<td><span class="badge ' + (s.cod_tipo_mant === "E" ? "badge-danger" : s.cod_tipo_mant === "P" ? "badge-info" : "badge-neutral") + '">' + esc(tipoLabel[s.cod_tipo_mant] || s.cod_tipo_mant) + '</span></td>' +
+          '<td><span class="badge ' + (s.cod_tipo_mant === "P" ? "badge-info" : "badge-neutral") + '">' + esc(tipoLabel[s.cod_tipo_mant] || s.cod_tipo_mant) + '</span></td>' +
           '<td class="mono">' + esc(s.cod_esp) + '</td>' +
           '<td class="mono">' + esc(s.cod_protocolo) + '</td>' +
           '<td>' + esc(metricaTxt) + '</td>' +
@@ -2229,8 +2247,7 @@
           '<div class="field"><label>Descripción</label><input id="edt-srv-desc" type="text" value="' + esc(srvEditTarget.desc_serv) + '"></div>' +
           '<div class="field"><label>Tipo mant.</label><select id="edt-srv-tipo">' +
           '<option value="P"' + (srvEditTarget.cod_tipo_mant === "P" ? " selected" : "") + '>P · Preventivo</option>' +
-          '<option value="C"' + (srvEditTarget.cod_tipo_mant === "C" ? " selected" : "") + '>C · Correctivo</option>' +
-          '<option value="E"' + (srvEditTarget.cod_tipo_mant === "E" ? " selected" : "") + '>E · Emergencia</option>' +
+          '<option value="C"' + (srvEditTarget.cod_tipo_mant !== "P" ? " selected" : "") + '>C · Correctivo</option>' +
           '</select></div>' +
           '<div class="field"><label>Unidad métrica</label><select id="edt-srv-um">' +
           '<option value="No aplica"' + (srvEditTarget.unidad_metrica === "No aplica" ? " selected" : "") + '>No aplica</option>' +
@@ -2263,7 +2280,7 @@
         editPanelHtml +
         '<div class="filter-bar">' +
         '<div class="field"><label>Familia</label><select id="flt-srv-familia"><option value="">Todas</option>' + srvFamiliaOptions + '</select></div>' +
-        '<div class="field"><label>Tipo mant.</label><select id="flt-srv-tipo"><option value="">Todos</option><option value="P"' + (f.tipo === "P" ? " selected" : "") + '>P · Preventivo</option><option value="C"' + (f.tipo === "C" ? " selected" : "") + '>C · Correctivo</option><option value="E"' + (f.tipo === "E" ? " selected" : "") + '>E · Emergencia</option></select></div>' +
+        '<div class="field"><label>Tipo mant.</label><select id="flt-srv-tipo"><option value="">Todos</option><option value="P"' + (f.tipo === "P" ? " selected" : "") + '>P · Preventivo</option><option value="C"' + (f.tipo === "C" ? " selected" : "") + '>C · Correctivo</option></select></div>' +
         '<div class="field"><label>Estado</label><select id="flt-srv-estado"><option value="">Todos</option><option value="A"' + (f.estado === "A" ? " selected" : "") + '>A · Activo</option><option value="I"' + (f.estado === "I" ? " selected" : "") + '>I · Inactivo</option></select></div>' +
         '<div class="field"><label>Código o descripción</label><input id="flt-srv-codigo" class="mono" type="text" placeholder="Ej. SRV001" value="' + esc(f.codigo) + '"></div>' +
         '<button type="button" id="btn-srv-clear" class="btn btn-sm">Limpiar</button>' +
@@ -2696,7 +2713,7 @@
     var body = document.getElementById("venta-body");
     if (!body) return;
     var v = ui.venta;
-    var libre = getNextFreeCorrelative(state, v.canalActivo);
+    var libre = getNextFreeCorrelative(state, WEB_CANAL_CODE);
 
     if (v.cotizacion) {
       v.cotizacionInvalida = buildQuoteSignature(v) !== v.cotizacionFirma;
@@ -2786,7 +2803,7 @@
         '<h4>Comprobante de pago confirmado</h4>' +
         '<div class="kv-grid">' +
         '<div class="kv-item"><span class="kv-label">cod_venta</span><span class="kv-val mono strong">' + esc(cp.cod_venta) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">corr</span><span class="kv-val mono">' + esc(cp.cod_canal + "-" + cp.corr) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">corr</span><span class="kv-val mono">' + esc(cp.corr) + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">cod_ticket</span><span class="kv-val mono">' + esc(cp.cod_ticket) + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">cod_cta_mto</span><span class="kv-val mono">' + esc(cp.cod_cta_mto) + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">cod_serv / mto_operac</span><span class="kv-val mono strong">' + esc(cp.cod_serv) + ' · ' + esc(formatMoney(cp.mto_operac)) + '</span></div>' +
@@ -2866,26 +2883,19 @@
         '</tbody></table></div>';
     } else {
       var bitFiltrada = state.BITACORA_MOV_CANAL.filter(function (m) {
-        return v.liveCanalFilter === "TODOS" || m.cod_canal === v.liveCanalFilter;
+        return m.cod_canal === WEB_CANAL_CODE || m.estado_trx !== "L";
       });
       liveContent =
-        '<div class="btn-row" style="margin-bottom:8px">' +
-        '<span class="subtle">Filtrar canal:</span>' +
-        ["TODOS", "CAN1A", "CAN1B", "CAN1C"].map(function (c) {
-          return '<button type="button" class="btn btn-sm ' + (v.liveCanalFilter === c ? "btn-primary" : "") + ' btn-live-canal" data-canal="' + c + '">' + c + '</button>';
-        }).join("") +
-        '</div>' +
         '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
-        '<th>cod_canal</th><th>corr</th><th>estado_trx</th><th>cod_venta</th><th>cod_cliente</th><th>cod_ticket</th><th>nro_serie</th><th class="num">mto_operac</th><th>fec_mov / hor_mov</th>' +
+        '<th>corr</th><th>estado_trx</th><th>cod_venta</th><th>cod_cliente</th><th>cod_ticket</th><th>nro_serie</th><th class="num">mto_operac</th><th>fec_mov / hor_mov</th>' +
         '</tr></thead><tbody>' +
         bitFiltrada.map(function (m) {
           var isHl = hl && hl.cod_canal === m.cod_canal && hl.corr === m.corr;
           var estadoBadge = m.estado_trx === "L"
             ? '<span class="badge badge-neutral">L · Libre</span>'
-            : '<span class="badge ' + (m.estado_trx === "V" ? "badge-ok" : m.estado_trx === "R" ? "badge-warn" : "badge-danger") + '">' + esc(m.estado_trx) + ' · Ocupado</span>';
+            : '<span class="badge ' + (m.estado_trx === "V" ? "badge-ok" : m.estado_trx === "R" ? "badge-warn" : "badge-danger") + '">' + esc(formatMovementStateLabel(m.estado_trx)) + '</span>';
           return (
             '<tr class="' + (isHl ? 'row-highlight' : '') + '">' +
-            '<td class="mono">' + esc(m.cod_canal) + '</td>' +
             '<td class="mono strong">' + esc(m.corr) + '</td>' +
             '<td>' + estadoBadge + '</td>' +
             '<td class="mono">' + (m.cod_venta || "—") + '</td>' +
@@ -2923,7 +2933,7 @@
             '<div class="tabs-bar">' +
             '<button type="button" class="tab-btn ' + (v.liveTab === "lotes" ? "active" : "") + '" data-livetab="lotes">Lotes</button>' +
             '<button type="button" class="tab-btn ' + (v.liveTab === "tickets" ? "active" : "") + '" data-livetab="tickets">Tickets</button>' +
-            '<button type="button" class="tab-btn ' + (v.liveTab === "movimientos" ? "active" : "") + '" data-livetab="movimientos">BITACORA_MOV_CANAL</button>' +
+            '<button type="button" class="tab-btn ' + (v.liveTab === "movimientos" ? "active" : "") + '" data-livetab="movimientos">Bitácora de movimientos</button>' +
             '<button type="button" class="tab-btn ' + (v.liveTab === "cuentas" ? "active" : "") + '" data-livetab="cuentas">CUENTA_MANTENIMIENTO</button>' +
             '</div>' +
             liveContent +
@@ -2935,9 +2945,9 @@
       '<div class="split-layout' + (v.liveViewerOpen ? '' : ' live-collapsed') + '">' +
       '<div>' +
       '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Canal y cotización</h3>' +
+      '<div class="card-header"><h3 class="card-title">Cotización y reserva</h3>' +
       '<div class="btn-row">' +
-      '<div class="counter-chip">Siguiente correlativo libre: <strong class="mono">' + (libre ? esc(libre.cod_canal + "-" + libre.corr) : "Agotado") + '</strong></div>' +
+      '<div class="counter-chip">Siguiente correlativo libre: <strong class="mono">' + (libre ? esc(libre.corr) : "Agotado") + '</strong></div>' +
       '</div></div>' +
       '<div class="card-body">' +
       '<div class="btn-row" style="margin-bottom:10px">' +
@@ -2947,11 +2957,6 @@
       '<button type="button" id="btn-preset-diag" class="btn btn-sm">Diagnóstico (SRV003)</button>' +
       '</div>' +
       '<div class="form-grid">' +
-      '<div class="field"><label>Canal activo</label><select id="venta-canal">' +
-      global.DEMO_META.canales.map(function (c) {
-        return '<option value="' + c.cod_canal + '"' + (v.canalActivo === c.cod_canal ? " selected" : "") + '>' + c.cod_canal + ' · ' + c.nombre + '</option>';
-      }).join("") +
-      '</select></div>' +
       '<div class="field"><label>tipo_doc</label><select id="venta-tipodoc"><option value="01"' + (v.tipo_doc === "01" ? " selected" : "") + '>01 · DNI (8 dígitos)</option><option value="06"' + (v.tipo_doc === "06" ? " selected" : "") + '>06 · RUC (11 dígitos)</option></select></div>' +
       '<div class="field"><label>cod_cliente</label><input id="venta-cliente" class="mono" type="text" value="' + esc(v.cod_cliente) + '"></div>' +
       '<div class="field"><label>Fecha deseada</label><input id="venta-fecha" class="mono" type="text" maxlength="10" value="' + esc(formatDateDisplay(v.fecha_deseada)) + '"></div>' +
@@ -3020,7 +3025,6 @@
       ui.venta.liveViewerOpen = !ui.venta.liveViewerOpen;
       renderVenta();
     };
-    document.getElementById("venta-canal").onchange = function (e) { ui.venta.canalActivo = e.target.value; renderAll(); };
 
     var renderedClientKey = v.tipo_doc + "|" + v.cod_cliente;
     var renderedWasSelector = tieneSelectorEquipos;
@@ -3168,7 +3172,7 @@
         }
         var codLote = this.getAttribute("data-lote");
         var res = reserveTicket({
-          cod_canal: ui.venta.canalActivo,
+          cod_canal: WEB_CANAL_CODE,
           cod_lote: codLote,
           tipo_doc: ui.venta.cotizacion.tipo_doc,
           cod_cliente: ui.venta.cotizacion.cod_cliente,
@@ -3177,7 +3181,7 @@
         if (!res.ok) {
           showToast(res.error, "danger");
         } else {
-          showToast("Ticket " + res.cod_ticket + " reservado (D -> R) con movimiento " + res.movimiento.cod_canal + "-" + res.movimiento.corr + ".", "ok");
+          showToast("Ticket " + res.cod_ticket + " reservado (D -> R) con correlativo " + res.movimiento.corr + ".", "ok");
           var qRefresh = getQuote(ui.venta);
           if (qRefresh.ok) {
             ui.venta.cotizacion = qRefresh.cotizacion;
@@ -3193,7 +3197,7 @@
     for (var j = 0; j < payBtns.length; j++) {
       payBtns[j].onclick = function () {
         var codT = this.getAttribute("data-ticket");
-        var res = confirmPayment({ cod_canal: ui.venta.canalActivo, cod_ticket: codT });
+        var res = confirmPayment({ cod_canal: WEB_CANAL_CODE, cod_ticket: codT });
         if (!res.ok) showToast(res.error, "danger");
         else showToast("Pago confirmado para ticket " + codT + " (R -> V). Cuenta " + res.comprobante.cod_cta_mto + " creada.", "ok");
         renderAll();
@@ -3204,11 +3208,11 @@
     for (var k = 0; k < cancelBtns.length; k++) {
       cancelBtns[k].onclick = function () {
         var codT = this.getAttribute("data-ticket");
-        var res = cancelTicket({ cod_canal: ui.venta.canalActivo, cod_ticket: codT });
+        var res = cancelTicket({ cod_canal: WEB_CANAL_CODE, cod_ticket: codT });
         if (!res.ok) {
           showToast(res.error, "danger");
         } else {
-          showToast("Ticket " + codT + " anulado (" + res.transicion + "). Movimiento " + res.movimiento.cod_canal + "-" + res.movimiento.corr + ".", "warn");
+          showToast("Ticket " + codT + " anulado (" + res.transicion + "). Correlativo " + res.movimiento.corr + ".", "warn");
           if (ui.venta.cotizacion && !ui.venta.cotizacionInvalida) {
             var qRefresh = getQuote(ui.venta);
             if (qRefresh.ok) {
@@ -3224,11 +3228,6 @@
     var liveTabs = body.querySelectorAll("[data-livetab]");
     for (var l = 0; l < liveTabs.length; l++) {
       liveTabs[l].onclick = function () { ui.venta.liveTab = this.getAttribute("data-livetab"); renderVenta(); };
-    }
-
-    var canalFilters = body.querySelectorAll(".btn-live-canal");
-    for (var m = 0; m < canalFilters.length; m++) {
-      canalFilters[m].onclick = function () { ui.venta.liveCanalFilter = this.getAttribute("data-canal"); renderVenta(); };
     }
   }
 
@@ -3602,14 +3601,14 @@
 
       function renderTicketsTable(lista, emptyMsg) {
         if (lista.length === 0) return '<div class="empty-state">' + esc(emptyMsg) + '</div>';
-        return '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_ticket</th><th>lote / serv</th><th>fecha / horario</th><th>hora estimada</th><th>serie</th><th>estado / cuenta</th><th>último mov. canal</th><th>etapa / avance</th><th>último sensor</th></tr></thead><tbody>' +
+        return '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_ticket</th><th>lote / serv</th><th>fecha / horario</th><th>hora estimada</th><th>serie</th><th>estado / cuenta</th><th>último movimiento</th><th>etapa / avance</th><th>último sensor</th></tr></thead><tbody>' +
           lista.map(function (td) {
             var tk = td.ticket;
             var senTxt = td.ultimo_sensor
               ? '<span class="badge ' + (td.ultimo_sensor.estado_lectura === "N" ? "badge-ok" : "badge-danger") + '">' + esc(td.ultimo_sensor.estado_lectura) + ' · ' + Number(td.ultimo_sensor.lectura_sensor).toFixed(2) + ' ' + esc(td.ultimo_sensor.unidad) + '</span>'
               : '<span class="subtle">Sin lecturas</span>';
             var ctaTxt = td.cuenta ? ("Cta " + td.cuenta.cod_cta_mto + " (" + td.cuenta.estado_mto + ")") : "";
-            var movTxt = td.ultimo_mov ? (td.ultimo_mov.cod_canal + "-" + td.ultimo_mov.corr + " (" + td.ultimo_mov.estado_trx + ")") : "Histórico semilla";
+            var movTxt = td.ultimo_mov ? (td.ultimo_mov.corr + " (" + formatMovementStateLabel(td.ultimo_mov.estado_trx) + ")") : "Histórico semilla";
             return (
               '<tr>' +
               '<td class="mono strong">' + esc(tk.cod_ticket) + '</td>' +
@@ -3635,9 +3634,10 @@
 
       var movBlock = r.movimientos_online.length === 0
         ? '<div class="subtle">Sin movimientos online del día registrados para este criterio.</div>'
-        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>canal-corr</th><th>estado_trx</th><th>cod_ticket</th><th>nro_serie</th><th class="num">mto_operac</th><th>fecha / hora</th></tr></thead><tbody>' +
+        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>correlativo</th><th>estado</th><th>cod_ticket</th><th>nro_serie</th><th class="num">mto_operac</th><th>fecha / hora</th></tr></thead><tbody>' +
           r.movimientos_online.map(function (m) {
-            return '<tr><td class="mono">' + esc(m.cod_canal + "-" + m.corr) + '</td><td><span class="badge badge-info">' + esc(m.estado_trx) + ' · Ocupado</span></td><td class="mono">' + esc(m.cod_ticket) + '</td><td class="mono">' + esc(m.nro_serie) + '</td><td class="num">' + esc(formatMoney(m.mto_operac)) + '</td><td class="mono">' + esc(formatDateDisplay(m.fec_mov) + " " + formatTimeDisplay(m.hor_mov)) + '</td></tr>';
+            var movBadgeCls = m.estado_trx === "V" ? "badge-ok" : m.estado_trx === "R" ? "badge-warn" : m.estado_trx === "A" ? "badge-danger" : "badge-info";
+            return '<tr><td class="mono strong">' + esc(m.corr) + '</td><td><span class="badge ' + movBadgeCls + '">' + esc(formatMovementStateLabel(m.estado_trx)) + '</span></td><td class="mono">' + esc(m.cod_ticket) + '</td><td class="mono">' + esc(m.nro_serie) + '</td><td class="num">' + esc(formatMoney(m.mto_operac)) + '</td><td class="mono">' + esc(formatDateDisplay(m.fec_mov) + " " + formatTimeDisplay(m.hor_mov)) + '</td></tr>';
           }).join("") +
           '</tbody></table></div>';
 

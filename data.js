@@ -119,9 +119,9 @@
       },
       {
         cod_serv: "SRV004",
-        desc_serv: "Atención de emergencia por cortocircuito",
+        desc_serv: "Atención correctiva por cortocircuito",
         cod_familia: "CEL",
-        cod_tipo_mant: "E",
+        cod_tipo_mant: "C",
         cod_esp: "E02",
         cod_protocolo: "PROT04",
         cod_politica: "POL-001",
