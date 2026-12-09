@@ -36,8 +36,7 @@
       defaultView: "consulta",
       nav: [
         { view: "consulta", label: "Posición Consolidada del Cliente" },
-        { view: "venta", label: "Venta y reserva online" },
-        { view: "mis_servicios", label: "Mis servicios" }
+        { view: "venta", label: "Venta y reserva online" }
       ]
     },
     gerente: {
@@ -68,7 +67,7 @@
     },
     venta: {
       title: "Venta y reserva online",
-      subtitle: "Cotización de solo lectura, reserva, pago y anulación en línea"
+      subtitle: "Cotización de solo lectura, reserva, seguimiento de servicios y comprobantes en línea"
     },
     mis_servicios: {
       title: "Mis servicios",
@@ -3455,7 +3454,7 @@
       '</div>' +
       '<div class="kv-grid">' +
       '<div class="kv-item"><span class="kv-label">Referencia de pago</span><span class="kv-val mono strong">' + esc(cp.cod_venta) + '</span></div>' +
-      '<div class="kv-item"><span class="kv-label">Ticket / Lote</span><span class="kv-val mono">' + esc(cp.cod_ticket + " · " + cp.cod_lote) + '</span></div>' +
+      '<div class="kv-item"><span class="kv-label">Ticket</span><span class="kv-val mono">' + esc(cp.cod_ticket) + '</span></div>' +
       '<div class="kv-item"><span class="kv-label">Servicio</span><span class="kv-val">' + esc(cp.desc_serv || cp.cod_serv) + '</span></div>' +
       '<div class="kv-item"><span class="kv-label">Número de serie</span><span class="kv-val mono">' + esc(cp.nro_serie || "—") + '</span></div>' +
       '<div class="kv-item"><span class="kv-label">Importe</span><span class="kv-val mono strong">' + esc(formatMoney(cp.mto_operac)) + '</span></div>' +
@@ -4430,21 +4429,6 @@
       v.cotizacionInvalida = buildQuoteSignature(v) !== v.cotizacionFirma;
     }
 
-    var lastMovMapVenta = getLastTicketMovementMap(state);
-    var ticketsGestion = state.MAESTRA_TICKETS.filter(function (t) {
-      if (t.estado_ticket !== "R" && t.estado_ticket !== "V") return false;
-      if (isCliente) {
-        var commChk = getTicketCommercialInfo(state, t.cod_lote, t.cod_ticket, lastMovMapVenta);
-        return commChk.activo && commChk.tipo_doc === ownerTipo && commChk.cod_cliente === ownerCli;
-      }
-      return true;
-    }).map(function (t) {
-      return {
-        ticket: t,
-        comm: getTicketCommercialInfo(state, t.cod_lote, t.cod_ticket, lastMovMapVenta)
-      };
-    });
-
     var cotHtml = "";
     if (v.cotizacion) {
       var q = v.cotizacion;
@@ -4461,13 +4445,12 @@
       var lotesDispHtml = q.lotes_disponibles.length === 0
         ? '<div class="callout callout-warn" id="venta-sin-horarios">' + esc(sinHorariosMsg) + '</div>' +
           '<div class="btn-row"><button type="button" id="btn-reservar-sin-turno" class="btn btn-primary btn-sm" disabled>Reservar turno</button></div>'
-        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>Lote</th><th>Fecha</th><th>Horario</th><th class="num">Cupos disponibles</th><th>Disponibilidad</th><th>Acción</th></tr></thead><tbody>' +
+        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>Fecha</th><th>Horario</th><th class="num">Cupos disponibles</th><th>Disponibilidad</th><th>Acción</th></tr></thead><tbody>' +
           q.lotes_disponibles.map(function (item) {
             var l = item.lote;
             var dispTag = q.sin_fecha ? "Disponible" : "Fecha deseada";
             return (
               '<tr>' +
-              '<td class="mono strong">' + esc(l.cod_lote) + '</td>' +
               '<td class="mono">' + esc(formatDateDisplay(l.fecha)) + '</td>' +
               '<td class="mono">' + formatHourRangeDisplay(l.hora_inicio, l.hora_fin) + '</td>' +
               '<td class="num strong">' + l.tot_disp + '</td>' +
@@ -4564,33 +4547,144 @@
       ? '<div id="venta-servicio-incompatible" class="callout callout-warn" style="margin-top:10px;margin-bottom:0">' + esc(v.servicioIncompatibleMsg) + '</div>'
       : '';
 
-    var historialCompCardHtml =
-      '<div class="card" id="venta-historial-comprobantes">' +
-      '<div class="card-header"><h3 class="card-title">Historial de comprobantes de pago</h3>' +
-      '<span class="counter-chip"><strong class="mono">' + historialComprobantes.length + '</strong> pago(s)</span></div>' +
-      '<div class="card-body">' +
-      (historialComprobantes.length === 0
-        ? '<div class="empty-state">Aún no registras comprobantes de pago confirmados.</div>'
+    var serviciosCliente = getClientServicesData(ownerTipo, ownerCli);
+    var ms = ui.misServicios;
+    var reservasSv = serviciosCliente.filter(function (s) { return s.grupo === "reservas"; });
+    var pagadosSv = serviciosCliente.filter(function (s) { return s.grupo === "pagados"; });
+    var enProcesoSv = serviciosCliente.filter(function (s) { return s.grupo === "proceso"; });
+    var ejecutadosSv = serviciosCliente.filter(function (s) { return s.grupo === "ejecutados"; });
+    var filtradosSv = ms.filtroEstado
+      ? serviciosCliente.filter(function (s) { return s.grupo === ms.filtroEstado; })
+      : serviciosCliente;
+
+    var seleccionadoTl = ms.ticketSeleccionado
+      ? serviciosCliente.find(function (s) { return s.ticket.cod_ticket === ms.ticketSeleccionado; })
+      : null;
+    if (ms.ticketSeleccionado && !seleccionadoTl) {
+      ms.ticketSeleccionado = null;
+    }
+
+    var anuladosComprobantes = historialComprobantes.filter(function (cp) {
+      return cp.estado_pago === "Anulado";
+    });
+
+    var pagoConfirmBoxHtml = (function () {
+      if (!v.pagoPendienteTicket) return "";
+      var itemPago = serviciosCliente.find(function (it) {
+        return it.ticket.cod_ticket === v.pagoPendienteTicket && it.ticket.estado_ticket === "R";
+      });
+      if (!itemPago) {
+        v.pagoPendienteTicket = null;
+        return "";
+      }
+      var tp = itemPago.ticket;
+      var sp = itemPago.servicio;
+      return (
+        '<div class="receipt-box" id="venta-pago-confirm-box">' +
+        '<div class="receipt-box-header">' +
+        '<h4>Confirmar pago de prueba</h4>' +
+        '</div>' +
+        '<div class="kv-grid" style="margin-bottom:10px">' +
+        '<div class="kv-item"><span class="kv-label">Ticket</span><span class="kv-val mono strong">' + esc(tp.cod_ticket) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Servicio</span><span class="kv-val">' + esc(sp ? sp.desc_serv : "—") + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Número de serie</span><span class="kv-val mono">' + esc(itemPago.nro_serie || "—") + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Fecha y horario</span><span class="kv-val mono">' + esc(formatDateDisplay(tp.fecha) + " " + formatTimeDisplay(tp.hora_inicio) + "–" + formatTimeDisplay(tp.hora_fin)) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Importe</span><span class="kv-val mono strong">' + esc(sp ? formatMoney(sp.tarifa) : "—") + '</span></div>' +
+        '</div>' +
+        '<div class="btn-row">' +
+        '<button type="button" id="btn-confirmar-pago-prueba" class="btn btn-primary btn-sm" data-ticket="' + esc(tp.cod_ticket) + '">Confirmar pago de prueba</button>' +
+        '<button type="button" id="btn-cancelar-pago-prueba" class="btn btn-sm">Cancelar</button>' +
+        '</div></div>'
+      );
+    })();
+
+    var comprobantesAnuladosHtml = anuladosComprobantes.length === 0
+      ? ""
+      : '<div id="venta-comprobantes-anulados" style="margin-top:16px">' +
+        '<div style="margin-bottom:6px"><strong>Comprobantes de pagos anulados</strong></div>' +
+        '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
+        '<th>Referencia de pago</th><th>Ticket</th><th>Servicio</th><th>Número de serie</th><th>Fecha y hora</th><th class="num">Importe</th><th>Estado</th><th>Comprobante</th>' +
+        '</tr></thead><tbody>' +
+        anuladosComprobantes.map(function (cp) {
+          return (
+            '<tr>' +
+            '<td class="mono strong">' + esc(cp.cod_venta) + '</td>' +
+            '<td class="mono">' + esc(cp.cod_ticket) + '</td>' +
+            '<td>' + esc(cp.desc_serv || cp.cod_serv) + '</td>' +
+            '<td class="mono">' + esc(cp.nro_serie || "—") + '</td>' +
+            '<td class="mono">' + esc(formatDateDisplay(cp.fec_mov) + " " + formatTimeDisplay(cp.hor_mov)) + '</td>' +
+            '<td class="num strong">' + esc(formatMoney(cp.mto_operac)) + '</td>' +
+            '<td><span class="badge badge-warn">' + esc(cp.estado_pago) + '</span></td>' +
+            '<td><button type="button" class="btn btn-sm btn-ver-comprobante" data-lote="' + esc(cp.cod_lote) + '" data-ticket="' + esc(cp.cod_ticket) + '" data-ref="' + esc(cp.cod_venta) + '">Ver comprobante</button></td>' +
+            '</tr>'
+          );
+        }).join("") +
+        '</tbody></table></div></div>';
+
+    var serviciosTablaHtml =
+      '<div class="tabs-bar">' +
+      '<button type="button" class="tab-btn ' + (ms.filtroEstado === "" ? "active" : "") + '" data-msflt="">Todos (' + serviciosCliente.length + ')</button>' +
+      '<button type="button" class="tab-btn ' + (ms.filtroEstado === "reservas" ? "active" : "") + '" data-msflt="reservas">Reservado (' + reservasSv.length + ')</button>' +
+      '<button type="button" class="tab-btn ' + (ms.filtroEstado === "pagados" ? "active" : "") + '" data-msflt="pagados">Pagado (' + pagadosSv.length + ')</button>' +
+      '<button type="button" class="tab-btn ' + (ms.filtroEstado === "proceso" ? "active" : "") + '" data-msflt="proceso">En proceso (' + enProcesoSv.length + ')</button>' +
+      '<button type="button" class="tab-btn ' + (ms.filtroEstado === "ejecutados" ? "active" : "") + '" data-msflt="ejecutados">Ejecutado (' + ejecutadosSv.length + ')</button>' +
+      '</div>' +
+      (filtradosSv.length === 0
+        ? '<div class="empty-state">No hay servicios en esta categoría.</div>'
         : '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
-          '<th>Referencia de pago</th><th>Ticket / Lote</th><th>Servicio</th><th>Número de serie</th><th>Fecha y hora</th><th class="num">Importe</th><th>Estado</th><th>Comprobante</th>' +
+          '<th>Ticket</th><th>Fecha y horario</th><th>Número de serie</th><th>Servicio</th><th>Estado del servicio</th><th>Hora estimada</th><th>Acciones</th>' +
           '</tr></thead><tbody>' +
-          historialComprobantes.map(function (cp) {
-            var isVoid = cp.estado_pago === "Anulado";
+          filtradosSv.map(function (svc) {
+            var tk = svc.ticket;
+            var badgeCls = tk.estado_ticket === "E"
+              ? "badge-ok"
+              : tk.estado_ticket === "R"
+                ? "badge-warn"
+                : "badge-info";
+            var estadoBadgeTxt = formatClientTicketStatus(tk.estado_ticket, svc.esperaIngreso);
+            var recRow = tk.estado_ticket !== "R"
+              ? getPaymentReceipt({ cod_lote: tk.cod_lote, cod_ticket: tk.cod_ticket })
+              : { ok: false };
+            var rowActionsHtml = tk.estado_ticket === "R"
+              ? '<button type="button" class="btn btn-primary btn-sm btn-iniciar-pago" data-ticket="' + esc(tk.cod_ticket) + '">Pagar</button>' +
+                '<button type="button" class="btn btn-sm btn-anular-ticket" data-ticket="' + esc(tk.cod_ticket) + '">Anular</button>' +
+                '<button type="button" class="btn btn-sm btn-ver-timeline" data-ticket="' + esc(tk.cod_ticket) + '">Ver seguimiento</button>'
+              : '<button type="button" class="btn btn-primary btn-sm btn-ver-timeline" data-ticket="' + esc(tk.cod_ticket) + '">Ver seguimiento</button>' +
+                (recRow.ok ? '<button type="button" class="btn btn-sm btn-ver-comprobante" data-lote="' + esc(tk.cod_lote) + '" data-ticket="' + esc(tk.cod_ticket) + '" data-ref="' + esc(recRow.comprobante.cod_venta) + '">Ver comprobante</button>' : '');
             return (
               '<tr>' +
-              '<td class="mono strong">' + esc(cp.cod_venta) + '</td>' +
-              '<td class="mono">' + esc(cp.cod_ticket + " · " + cp.cod_lote) + '</td>' +
-              '<td>' + esc(cp.desc_serv || cp.cod_serv) + '</td>' +
-              '<td class="mono">' + esc(cp.nro_serie || "—") + '</td>' +
-              '<td class="mono">' + esc(formatDateDisplay(cp.fec_mov) + " " + formatTimeDisplay(cp.hor_mov)) + '</td>' +
-              '<td class="num strong">' + esc(formatMoney(cp.mto_operac)) + '</td>' +
-              '<td><span class="badge ' + (isVoid ? "badge-warn" : "badge-ok") + '">' + esc(cp.estado_pago) + '</span></td>' +
-              '<td><button type="button" class="btn btn-sm btn-ver-comprobante" data-lote="' + esc(cp.cod_lote) + '" data-ticket="' + esc(cp.cod_ticket) + '" data-ref="' + esc(cp.cod_venta) + '">Ver comprobante</button></td>' +
+              '<td class="mono strong">' + esc(tk.cod_ticket) + '</td>' +
+              '<td class="mono">' + esc(formatDateDisplay(tk.fecha) + " " + formatTimeDisplay(tk.hora_inicio) + "–" + formatTimeDisplay(tk.hora_fin)) + '</td>' +
+              '<td class="mono">' + esc(svc.nro_serie) + (svc.activo && svc.activo.modelo ? '<div class="subtle">' + esc(svc.activo.modelo) + '</div>' : '') + '</td>' +
+              '<td>' + esc(svc.servicio ? svc.servicio.desc_serv : "—") + '</td>' +
+              '<td><span class="badge ' + badgeCls + '">' + esc(estadoBadgeTxt) + '</span>' +
+              (svc.grupo === "proceso" && svc.totalEtapas > 0 ? '<div class="subtle">' + svc.realizadas + '/' + svc.totalEtapas + ' etapas</div>' : '') + '</td>' +
+              '<td class="mono">' + esc(formatTimeDisplay(svc.hora_estimada)) + '</td>' +
+              '<td><div class="btn-row">' + rowActionsHtml + '</div></td>' +
               '</tr>'
             );
           }).join("") +
           '</tbody></table></div>') +
-      '</div></div>';
+      pagoConfirmBoxHtml +
+      compHtml +
+      comprobantesAnuladosHtml;
+
+    var misServiciosIntegradoHtml =
+      '<div id="venta-mis-servicios-bloque">' +
+      '<div class="stat-grid">' +
+      '<div class="stat-box"><div class="stat-label">Reservado</div><div class="stat-value mono">' + reservasSv.length + '</div></div>' +
+      '<div class="stat-box"><div class="stat-label">Pagado</div><div class="stat-value mono">' + pagadosSv.length + '</div></div>' +
+      '<div class="stat-box"><div class="stat-label">En proceso</div><div class="stat-value mono">' + enProcesoSv.length + '</div></div>' +
+      '<div class="stat-box"><div class="stat-label">Ejecutado</div><div class="stat-value mono">' + ejecutadosSv.length + '</div></div>' +
+      '</div>' +
+      '<div class="card">' +
+      '<div class="card-header">' +
+      '<h3 class="card-title">Mis reservas, servicios pagados, en proceso y ejecutados</h3>' +
+      '<span class="counter-chip">Total: <strong class="mono">' + filtradosSv.length + '</strong></span>' +
+      '</div>' +
+      '<div class="card-body">' +
+      (seleccionadoTl ? (renderServiceTimelineHtml(seleccionadoTl) + compHtml) : serviciosTablaHtml) +
+      '</div></div></div>';
 
     body.innerHTML =
       '<div class="card">' +
@@ -4621,75 +4715,7 @@
       '</div>' +
       '</div></div>' +
       cotHtml +
-      '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Mis reservas y servicios pagados</h3></div>' +
-      '<div class="card-body">' +
-      (ticketsGestion.length === 0
-        ? '<div class="empty-state">No tienes reservas ni servicios pagados actualmente.</div>'
-        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>Ticket</th><th>Servicio</th><th>Número de serie</th><th>Fecha y horario</th><th>Estado del servicio</th><th class="num">Repuestos</th><th>Acciones</th></tr></thead><tbody>' +
-          ticketsGestion.map(function (item) {
-            var t = item.ticket;
-            var comm = item.comm;
-            var mtoRep = comm.cuenta ? comm.cuenta.mto_repuestos : 0;
-            var loteTk = state.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === t.cod_lote; });
-            var srvTk = loteTk ? getServiceByCode(state, loteTk.cod_serv) : null;
-            var ctaTk = comm.cuenta;
-            var esperaIngTk = t.estado_ticket === "V" && !hasWorkshopActivity(state, ctaTk);
-            var badgeStCls = t.estado_ticket === "R" ? "badge-warn" : "badge-info";
-            var recLookup = t.estado_ticket === "V" ? getPaymentReceipt({ cod_lote: t.cod_lote, cod_ticket: t.cod_ticket }) : { ok: false };
-            var accionesBtnsHtml = t.estado_ticket === "R"
-              ? '<button type="button" class="btn btn-primary btn-sm btn-iniciar-pago" data-ticket="' + esc(t.cod_ticket) + '">Pagar</button>' +
-                '<button type="button" class="btn btn-sm btn-anular-ticket" data-ticket="' + esc(t.cod_ticket) + '">Anular</button>'
-              : (recLookup.ok
-                ? '<button type="button" class="btn btn-sm btn-ver-comprobante" data-lote="' + esc(t.cod_lote) + '" data-ticket="' + esc(t.cod_ticket) + '" data-ref="' + esc(recLookup.comprobante.cod_venta) + '">Ver comprobante</button>'
-                : '');
-            return (
-              '<tr>' +
-              '<td class="mono strong">' + esc(t.cod_ticket) + '<div class="subtle mono">Lote ' + esc(t.cod_lote) + '</div></td>' +
-              '<td>' + esc(srvTk ? srvTk.desc_serv : "—") + '</td>' +
-              '<td class="mono">' + esc(comm.nro_serie || "—") + '</td>' +
-              '<td class="mono">' + esc(formatDateDisplay(t.fecha) + " " + formatTimeDisplay(t.hora_inicio) + "–" + formatTimeDisplay(t.hora_fin)) + '</td>' +
-              '<td><span class="badge ' + badgeStCls + '">' + esc(formatClientTicketStatus(t.estado_ticket, esperaIngTk)) + '</span></td>' +
-              '<td class="num">' + esc(formatMoney(mtoRep)) + '</td>' +
-              '<td><div class="btn-row">' + accionesBtnsHtml + '</div></td>' +
-              '</tr>'
-            );
-          }).join("") +
-          '</tbody></table></div>') +
-      (function () {
-        if (!v.pagoPendienteTicket) return "";
-        var itemPago = ticketsGestion.find(function (it) {
-          return it.ticket.cod_ticket === v.pagoPendienteTicket && it.ticket.estado_ticket === "R";
-        });
-        if (!itemPago) {
-          v.pagoPendienteTicket = null;
-          return "";
-        }
-        var tp = itemPago.ticket;
-        var cmp = itemPago.comm;
-        var lp = state.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === tp.cod_lote; });
-        var sp = lp ? getServiceByCode(state, lp.cod_serv) : null;
-        return (
-          '<div class="receipt-box" id="venta-pago-confirm-box">' +
-          '<div class="receipt-box-header">' +
-          '<h4>Confirmar pago de prueba</h4>' +
-          '</div>' +
-          '<div class="kv-grid" style="margin-bottom:10px">' +
-          '<div class="kv-item"><span class="kv-label">Ticket</span><span class="kv-val mono strong">' + esc(tp.cod_ticket) + '</span></div>' +
-          '<div class="kv-item"><span class="kv-label">Servicio</span><span class="kv-val">' + esc(sp ? sp.desc_serv : "—") + '</span></div>' +
-          '<div class="kv-item"><span class="kv-label">Número de serie</span><span class="kv-val mono">' + esc(cmp.nro_serie || "—") + '</span></div>' +
-          '<div class="kv-item"><span class="kv-label">Fecha y horario</span><span class="kv-val mono">' + esc(formatDateDisplay(tp.fecha) + " " + formatTimeDisplay(tp.hora_inicio) + "–" + formatTimeDisplay(tp.hora_fin)) + '</span></div>' +
-          '<div class="kv-item"><span class="kv-label">Importe</span><span class="kv-val mono strong">' + esc(sp ? formatMoney(sp.tarifa) : "—") + '</span></div>' +
-          '</div>' +
-          '<div class="btn-row">' +
-          '<button type="button" id="btn-confirmar-pago-prueba" class="btn btn-primary btn-sm" data-ticket="' + esc(tp.cod_ticket) + '">Confirmar pago de prueba</button>' +
-          '<button type="button" id="btn-cancelar-pago-prueba" class="btn btn-sm">Cancelar</button>' +
-          '</div></div>'
-        );
-      })() +
-      compHtml +
-      '</div></div>' +
-      historialCompCardHtml;
+      misServiciosIntegradoHtml;
 
     var elTipoInit = document.getElementById("venta-tipodoc");
     var elCliInit = document.getElementById("venta-cliente");
@@ -4939,6 +4965,32 @@
     var btnCerrarCompVenta = document.getElementById("btn-cerrar-comp-venta");
     if (btnCerrarCompVenta) {
       btnCerrarCompVenta.onclick = function () {
+        ui.venta.comprobanteSeleccionado = null;
+        renderVenta();
+      };
+    }
+
+    var fltBtnsVenta = body.querySelectorAll("[data-msflt]");
+    for (var fi = 0; fi < fltBtnsVenta.length; fi++) {
+      fltBtnsVenta[fi].onclick = function () {
+        ui.misServicios.filtroEstado = this.getAttribute("data-msflt");
+        renderVenta();
+      };
+    }
+
+    var tlBtnsVenta = body.querySelectorAll(".btn-ver-timeline");
+    for (var ti = 0; ti < tlBtnsVenta.length; ti++) {
+      tlBtnsVenta[ti].onclick = function () {
+        ui.misServicios.ticketSeleccionado = this.getAttribute("data-ticket");
+        ui.venta.comprobanteSeleccionado = null;
+        renderVenta();
+      };
+    }
+
+    var btnTimelineBackVenta = document.getElementById("btn-timeline-back");
+    if (btnTimelineBackVenta) {
+      btnTimelineBackVenta.onclick = function () {
+        ui.misServicios.ticketSeleccionado = null;
         ui.venta.comprobanteSeleccionado = null;
         renderVenta();
       };
