@@ -376,6 +376,23 @@
     return null;
   }
 
+  function getClientRegisteredAssets(draft, tipoDoc, codCliente) {
+    var tDoc = String(tipoDoc || "01").trim();
+    var cCli = String(codCliente || "").trim();
+    var cliente = draft && Array.isArray(draft.MAESTRA_CLIENTES)
+      ? draft.MAESTRA_CLIENTES.find(function (c) {
+        return c.tipo_doc === tDoc && c.cod_cliente === cCli;
+      })
+      : null;
+    var esFiel = !!(cliente && cliente.cat_cliente === "F");
+    var activos = (esFiel && Array.isArray(draft.MAESTRA_ACTIVOS))
+      ? draft.MAESTRA_ACTIVOS.filter(function (a) {
+        return a.tipo_doc === tDoc && a.cod_cliente === cCli && a.estado !== "I";
+      })
+      : [];
+    return { cliente: cliente, esFiel: esFiel, activos: activos };
+  }
+
   function getFamilyName(draft, codFamilia) {
     if (!codFamilia) return "";
     var fams = draft && Array.isArray(draft.CATALOGO_FAMILIAS) ? draft.CATALOGO_FAMILIAS : [];
@@ -932,47 +949,41 @@
       return { ok: false, error: "La fecha deseada debe tener formato AAAAMMDD de 8 dígitos." };
     }
 
-    var clienteExistente = state.MAESTRA_CLIENTES.find(function (c) {
-      return c.tipo_doc === tipoDoc && c.cod_cliente === codCliente;
-    });
-    var esFiel = !!(clienteExistente && clienteExistente.cat_cliente === "F");
-
-    var activosCliente = state.MAESTRA_ACTIVOS.filter(function (a) {
-      return a.tipo_doc === tipoDoc && a.cod_cliente === codCliente;
-    });
-
-    var reglaPrev = state.CATALOGO_REGLAS.find(function (r) { return r.cod_regla === "RGL-PREV"; });
-    var recomendaciones = [];
-    if (esFiel && activosCliente.length > 0 && reglaPrev) {
-      for (var i = 0; i < activosCliente.length; i++) {
-        var act = activosCliente[i];
-        var evalPrev = evaluateSensorRule(reglaPrev, act.metrica_acum);
-        if (evalPrev.cumple) {
-          recomendaciones.push({
-            nro_serie: act.nro_serie,
-            metrica_acum: act.metrica_acum,
-            umbral: reglaPrev.valor_umbral,
-            cod_serv_sugerido: "SRV002",
-            mensaje: "El activo " + act.nro_serie + " acumula " + act.metrica_acum + " horas (>= " + reglaPrev.valor_umbral + " h): corresponde preventivo SRV002 (Cambio de batería)."
-          });
-        }
-      }
-    }
+    var clientInfo = getClientRegisteredAssets(state, tipoDoc, codCliente);
+    var clienteExistente = clientInfo.cliente;
+    var esFiel = clientInfo.esFiel;
+    var activosCliente = clientInfo.activos;
 
     var serieElegida = nroSerie;
     var familiaElegida = codFamilia || "CEL";
+    var activoSeleccionado = null;
     if (esFiel && activosCliente.length > 0) {
-      var matchActivo = activosCliente.find(function (a) { return a.nro_serie === serieElegida; });
-      if (!matchActivo && !serieElegida) {
-        matchActivo = activosCliente[0];
+      activoSeleccionado = activosCliente.find(function (a) { return a.nro_serie === serieElegida; }) || null;
+      if (!activoSeleccionado && !serieElegida) {
+        activoSeleccionado = activosCliente[0];
       }
-      if (matchActivo) {
-        serieElegida = matchActivo.nro_serie;
-        familiaElegida = matchActivo.cod_familia;
+      if (activoSeleccionado) {
+        serieElegida = activoSeleccionado.nro_serie;
+        familiaElegida = activoSeleccionado.cod_familia;
       }
     }
     if (!serieElegida) {
-      return { ok: false, error: "Debes ingresar el número de serie del equipo para cotizar." };
+      return { ok: false, error: "Debes seleccionar o ingresar el número de serie del equipo para cotizar." };
+    }
+
+    var reglaPrev = state.CATALOGO_REGLAS.find(function (r) { return r.cod_regla === "RGL-PREV"; });
+    var recomendaciones = [];
+    if (esFiel && activoSeleccionado && reglaPrev) {
+      var evalPrev = evaluateSensorRule(reglaPrev, activoSeleccionado.metrica_acum);
+      if (evalPrev.cumple) {
+        recomendaciones.push({
+          nro_serie: activoSeleccionado.nro_serie,
+          metrica_acum: activoSeleccionado.metrica_acum,
+          umbral: reglaPrev.valor_umbral,
+          cod_serv_sugerido: "SRV002",
+          mensaje: "El equipo " + activoSeleccionado.nro_serie + " acumula " + activoSeleccionado.metrica_acum + " horas (>= " + reglaPrev.valor_umbral + " h): corresponde preventivo SRV002 (Cambio de batería)."
+        });
+      }
     }
 
     var servicio = getServiceByCode(state, codServ);
@@ -1031,6 +1042,7 @@
           nro_total_serv_anu: 0
         },
         activos: activosCliente,
+        activo_seleccionado: activoSeleccionado,
         recomendaciones: recomendaciones,
         nro_serie: serieElegida,
         cod_familia: familiaElegida,
@@ -2330,6 +2342,19 @@
       v.cotizacionInvalida = buildQuoteSignature(v) !== v.cotizacionFirma;
     }
 
+    var clienteInfoVenta = getClientRegisteredAssets(state, v.tipo_doc, v.cod_cliente);
+    var tieneSelectorEquipos = clienteInfoVenta.esFiel && clienteInfoVenta.activos.length > 0;
+    if (tieneSelectorEquipos) {
+      var activoElegidoVenta = clienteInfoVenta.activos.find(function (a) { return a.nro_serie === v.nro_serie; });
+      if (!activoElegidoVenta) {
+        activoElegidoVenta = clienteInfoVenta.activos[0];
+        v.nro_serie = activoElegidoVenta.nro_serie;
+      }
+      if (activoElegidoVenta.cod_familia) {
+        v.cod_familia = activoElegidoVenta.cod_familia;
+      }
+    }
+
     var lastMovMapVenta = getLastTicketMovementMap(state);
     var ticketsGestion = state.MAESTRA_TICKETS.filter(function (t) {
       return t.estado_ticket === "R" || t.estado_ticket === "V";
@@ -2349,12 +2374,10 @@
         }).join("")
         : "";
 
-      var activosHtml = q.activos.length
-        ? '<div class="table-wrap" style="margin-bottom:10px"><table class="compact-table"><thead><tr><th>nro_serie</th><th>familia</th><th class="num">metrica_acum</th><th>fec_ult_mto</th></tr></thead><tbody>' +
-          q.activos.map(function (a) {
-            return '<tr><td class="mono strong">' + esc(a.nro_serie) + '</td><td class="mono">' + esc(a.cod_familia) + '</td><td class="num">' + a.metrica_acum + ' ' + esc(a.unidad_metrica) + '</td><td class="mono">' + esc(a.fec_ult_mto) + '</td></tr>';
-          }).join("") + '</tbody></table></div>'
-        : '<div class="callout">Cliente nuevo / sin activos previos. Equipo indicado: <span class="mono strong">' + esc(q.nro_serie) + '</span> (' + esc(q.cod_familia) + ').</div>';
+      var equipoDetalleHtml = esc(q.nro_serie) +
+        (q.activo_seleccionado && q.activo_seleccionado.modelo
+          ? ' <span class="subtle">(' + esc(q.activo_seleccionado.modelo + " · " + q.cod_familia) + ')</span>'
+          : ' <span class="subtle">(' + esc(q.cod_familia) + ')</span>');
 
       var lotesDispHtml = q.lotes_disponibles.length === 0
         ? '<div class="empty-state">No hay lotes con tickets disponibles (D) para el servicio ' + esc(q.servicio.cod_serv) + '.</div>'
@@ -2385,15 +2408,13 @@
         '</div>' +
         recHtml +
         '<div class="kv-grid" style="margin-bottom:10px">' +
-        '<div class="kv-item"><span class="kv-label">Cliente</span><span class="kv-val">' + esc(q.cliente.razon_nombre) + ' (<span class="mono">' + esc(q.tipo_doc + "-" + q.cod_cliente) + '</span>)</span></div>' +
-        '<div class="kv-item"><span class="kv-label">Equipo</span><span class="kv-val mono strong">' + esc(q.nro_serie) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">Servicio cotizado</span><span class="kv-val"><span class="mono">' + esc(q.servicio.cod_serv) + '</span> · ' + esc(q.servicio.desc_serv) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">Tarifa / Duración</span><span class="kv-val mono strong">' + esc(formatMoney(q.servicio.tarifa)) + ' · ' + q.servicio.duracion_min + ' min</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Equipo seleccionado</span><span class="kv-val mono strong">' + equipoDetalleHtml + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Servicio</span><span class="kv-val"><span class="mono">' + esc(q.servicio.cod_serv) + '</span> · ' + esc(q.servicio.desc_serv) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Tarifa</span><span class="kv-val mono strong">' + esc(formatMoney(q.servicio.tarifa)) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Duración</span><span class="kv-val mono strong">' + q.servicio.duracion_min + ' min</span></div>' +
         '</div>' +
-        activosHtml +
-        '<div style="margin-bottom:6px"><strong>Horarios disponibles del lote</strong> <span class="subtle">(fecha deseada: <span class="mono">' + esc(q.fecha_deseada) + '</span>)</span></div>' +
+        '<div style="margin-bottom:6px"><strong>Horarios disponibles</strong> <span class="subtle">(fecha deseada: <span class="mono">' + esc(q.fecha_deseada) + '</span>)</span></div>' +
         lotesDispHtml +
-        '<div class="subtle" style="margin-top:8px">Nota POL-002: los acumuladores de MAESTRA_CLIENTES (<span class="mono">' + formatMoney(q.cliente.monto_total_actual) + '</span> / ' + q.cliente.nro_total_serv_solic + ' solic.) solo cambian en el cierre Batch nocturno.</div>' +
         '</div></div>';
     }
 
@@ -2561,7 +2582,15 @@
         return '<option value="' + esc(s.cod_serv) + '"' + (v.cod_serv === s.cod_serv ? " selected" : "") + '>' + esc(s.cod_serv + " · " + s.desc_serv) + '</option>';
       }).join("") +
       '</select></div>' +
-      '<div class="field"><label>nro_serie (equipo)</label><input id="venta-serie" class="mono" type="text" value="' + esc(v.nro_serie) + '"></div>' +
+      '<div class="field"><label>' + (tieneSelectorEquipos ? 'Equipos registrados del cliente (nro_serie)' : 'nro_serie (equipo)') + '</label>' +
+      (tieneSelectorEquipos
+        ? '<select id="venta-serie" class="mono">' +
+          clienteInfoVenta.activos.map(function (a) {
+            return '<option value="' + esc(a.nro_serie) + '"' + (v.nro_serie === a.nro_serie ? " selected" : "") + '>' + esc(a.nro_serie + (a.modelo ? " · " + a.modelo : "") + " (" + a.cod_familia + ")") + '</option>';
+          }).join("") +
+          '</select>'
+        : '<input id="venta-serie" class="mono" type="text" placeholder="Ej. CEL900" value="' + esc(v.nro_serie) + '">') +
+      '</div>' +
       '<div class="field"><label>cod_familia</label><select id="venta-familia">' +
       ventaFamilias.map(function (opt) {
         return '<option value="' + esc(opt.cod_familia) + '"' + (v.cod_familia === opt.cod_familia ? " selected" : "") + '>' + esc(opt.label) + '</option>';
@@ -2622,6 +2651,9 @@
     // Bind events y control de invalidación en tiempo real (Punto 1)
     document.getElementById("venta-canal").onchange = function (e) { ui.venta.canalActivo = e.target.value; renderAll(); };
 
+    var renderedClientKey = v.tipo_doc + "|" + v.cod_cliente;
+    var renderedWasSelector = tieneSelectorEquipos;
+
     function onQuoteFieldChange() {
       ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
       ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
@@ -2632,11 +2664,65 @@
       invalidateQuoteStrict();
     }
 
-    document.getElementById("venta-tipodoc").onchange = onQuoteFieldChange;
-    document.getElementById("venta-cliente").oninput = onQuoteFieldChange;
+    function onClientIdentityChange(restoreClientFocus, cursorPos) {
+      ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
+      ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
+      ui.venta.fecha_deseada = document.getElementById("venta-fecha").value.trim();
+      ui.venta.cod_serv = document.getElementById("venta-serv").value;
+      ui.venta.cod_familia = document.getElementById("venta-familia").value;
+      invalidateQuoteStrict();
+
+      var nextClientKey = ui.venta.tipo_doc + "|" + ui.venta.cod_cliente;
+      var nextInfo = getClientRegisteredAssets(state, ui.venta.tipo_doc, ui.venta.cod_cliente);
+      var nextIsSelector = nextInfo.esFiel && nextInfo.activos.length > 0;
+      if (nextIsSelector !== renderedWasSelector || (nextIsSelector && nextClientKey !== renderedClientKey)) {
+        if (nextIsSelector) {
+          var matchAct = nextInfo.activos.find(function (a) { return a.nro_serie === ui.venta.nro_serie; }) || nextInfo.activos[0];
+          ui.venta.nro_serie = matchAct.nro_serie;
+          if (matchAct.cod_familia) ui.venta.cod_familia = matchAct.cod_familia;
+        } else if (renderedWasSelector) {
+          ui.venta.nro_serie = "";
+        }
+        renderVenta();
+        invalidateQuoteStrict();
+        if (restoreClientFocus) {
+          var cliInp = document.getElementById("venta-cliente");
+          if (cliInp && typeof cliInp.focus === "function") {
+            cliInp.focus();
+            if (typeof cursorPos === "number" && typeof cliInp.setSelectionRange === "function") {
+              cliInp.setSelectionRange(cursorPos, cursorPos);
+            }
+          }
+        }
+      }
+    }
+
+    document.getElementById("venta-tipodoc").onchange = function () { onClientIdentityChange(false); };
+    document.getElementById("venta-cliente").oninput = function (e) {
+      var pos = e && e.target ? e.target.selectionStart : null;
+      onClientIdentityChange(true, pos);
+    };
     document.getElementById("venta-fecha").oninput = onQuoteFieldChange;
     document.getElementById("venta-serv").onchange = onQuoteFieldChange;
-    document.getElementById("venta-serie").oninput = onQuoteFieldChange;
+    if (tieneSelectorEquipos) {
+      document.getElementById("venta-serie").onchange = function () {
+        var serieSel = document.getElementById("venta-serie").value.trim().toUpperCase();
+        var actObj = clienteInfoVenta.activos.find(function (a) { return a.nro_serie === serieSel; });
+        var familiaCambio = !!(actObj && actObj.cod_familia && actObj.cod_familia !== ui.venta.cod_familia);
+        onQuoteFieldChange();
+        if (familiaCambio) {
+          ui.venta.cod_familia = actObj.cod_familia;
+          var srvComp = state.CATALOGO_SERVICIOS.find(function (s) {
+            return s.estado === "A" && s.cod_familia === ui.venta.cod_familia;
+          });
+          if (srvComp) ui.venta.cod_serv = srvComp.cod_serv;
+          renderVenta();
+          invalidateQuoteStrict();
+        }
+      };
+    } else {
+      document.getElementById("venta-serie").oninput = onQuoteFieldChange;
+    }
     document.getElementById("venta-familia").onchange = function (e) {
       ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
       ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
