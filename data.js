@@ -50,6 +50,7 @@
    * y el diseño lógico del equipo (actualizado con Tablas (1) (1).pdf).
    */
   var DEMO_META = {
+    fechaCorteDemo: "20261024",
     fechaDemo: "20261025",
     horaDemoBase: "101500",
     canales: [
@@ -1638,6 +1639,54 @@
         ult_cod_cta_mto: "",
         estado: "A",
         origen: "DEMO"
+      },
+      {
+        nro_serie: "IMP001",
+        cod_familia: "IMP1",
+        tipo_doc: "01",
+        cod_cliente: "45892134",
+        modelo: "Impresora Multifunción L3250",
+        metrica_acum: 1450,
+        unidad_metrica: "HORAS",
+        tot_mto_realiz: 1,
+        tot_mto_pend: 0,
+        tot_fallas_hist: 0,
+        fec_ult_mto: "20261018",
+        ult_cod_cta_mto: "5000000006",
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        nro_serie: "TAB001",
+        cod_familia: "TAB1",
+        tipo_doc: "01",
+        cod_cliente: "45892134",
+        modelo: "Tablet Pro 11\"",
+        metrica_acum: 620,
+        unidad_metrica: "HORAS",
+        tot_mto_realiz: 0,
+        tot_mto_pend: 0,
+        tot_fallas_hist: 0,
+        fec_ult_mto: "",
+        ult_cod_cta_mto: "5000000007",
+        estado: "A",
+        origen: "DEMO"
+      },
+      {
+        nro_serie: "PC001",
+        cod_familia: "PC01",
+        tipo_doc: "01",
+        cod_cliente: "45892134",
+        modelo: "PC Torre Workstation AM4",
+        metrica_acum: 310,
+        unidad_metrica: "HORAS",
+        tot_mto_realiz: 0,
+        tot_mto_pend: 0,
+        tot_fallas_hist: 0,
+        fec_ult_mto: "",
+        ult_cod_cta_mto: "",
+        estado: "A",
+        origen: "DEMO"
       }
     ],
 
@@ -1753,6 +1802,38 @@
         tot_ejec: 0,
         estado_lote: "A",
         nota_lote: "Lote auxiliar de demo para servicio de laptop (SRVL01).",
+        origen: "DEMO"
+      },
+      {
+        cod_lote: "20260008",
+        cod_serv: "SRVI01",
+        fecha: "20261018",
+        hora_inicio: "0900",
+        hora_fin: "1030",
+        tot_prog: 1,
+        tot_res: 0,
+        tot_vend: 1,
+        tot_disp: 0,
+        tot_canc: 0,
+        tot_ejec: 1,
+        estado_lote: "C",
+        nota_lote: "Lote de demo cerrado para impresora IMP001.",
+        origen: "DEMO"
+      },
+      {
+        cod_lote: "20260009",
+        cod_serv: "SRVT02",
+        fecha: "20261025",
+        hora_inicio: "1130",
+        hora_fin: "1215",
+        tot_prog: 1,
+        tot_res: 0,
+        tot_vend: 1,
+        tot_disp: 0,
+        tot_canc: 0,
+        tot_ejec: 0,
+        estado_lote: "G",
+        nota_lote: "Lote de demo pagado pendiente de ingreso a taller para tablet TAB001.",
         origen: "DEMO"
       }
     ],
@@ -1900,6 +1981,34 @@
         maquinaria_herramienta: "Estación térmica IR-200 / Kit ESD",
         falla_adicional: null,
         origen: "DEMO"
+      },
+      {
+        cod_lote: "20260008",
+        cod_ticket: "1000000111",
+        cod_isla: "ISL2",
+        cod_tecnico: "100003",
+        fecha: "20261018",
+        hora_inicio: "0900",
+        hora_fin: "1030",
+        tip_cola: "N",
+        estado_ticket: "E",
+        maquinaria_herramienta: "Kit de calibración mecánica / Mesa ESD",
+        falla_adicional: null,
+        origen: "DEMO"
+      },
+      {
+        cod_lote: "20260009",
+        cod_ticket: "1000000112",
+        cod_isla: "ISL3",
+        cod_tecnico: "100002",
+        fecha: "20261025",
+        hora_inicio: "1130",
+        hora_fin: "1215",
+        tip_cola: "N",
+        estado_ticket: "V",
+        maquinaria_herramienta: "Estación térmica IR-200 / Cámara P-300",
+        falla_adicional: null,
+        origen: "DEMO"
       }
     ],
 
@@ -1998,6 +2107,44 @@
         tot_act_fall: 0,
         mto_repuestos: 0.00,
         ptr_ult_accion: "0000010",
+        ptr_ult_monitoreo: "0000000",
+        estado_mto: "P",
+        origen: "DEMO"
+      },
+      {
+        cod_cta_mto: "5000000006",
+        cod_lote: "20260008",
+        cod_ticket: "1000000111",
+        nro_serie: "IMP001",
+        cod_tecnico: "100003",
+        cod_isla: "ISL2",
+        fec_mto: "20261018",
+        duracion_real_seg: 5100,
+        tot_act_prog: 3,
+        tot_act_realiz: 3,
+        tot_act_pend: 0,
+        tot_act_fall: 0,
+        mto_repuestos: 42.00,
+        ptr_ult_accion: "0000013",
+        ptr_ult_monitoreo: "0000000",
+        estado_mto: "C",
+        origen: "DEMO"
+      },
+      {
+        cod_cta_mto: "5000000007",
+        cod_lote: "20260009",
+        cod_ticket: "1000000112",
+        nro_serie: "TAB001",
+        cod_tecnico: "100002",
+        cod_isla: "ISL3",
+        fec_mto: "20261025",
+        duracion_real_seg: 0,
+        tot_act_prog: 3,
+        tot_act_realiz: 0,
+        tot_act_pend: 3,
+        tot_act_fall: 0,
+        mto_repuestos: 0.00,
+        ptr_ult_accion: "0000000",
         ptr_ult_monitoreo: "0000000",
         estado_mto: "P",
         origen: "DEMO"
@@ -2155,6 +2302,51 @@
         cod_tecnico: "100001",
         observacion: "Diagnóstico inicial y apertura térmica conforme.",
         origen: "DEMO"
+      },
+      {
+        prr: "0000011",
+        cod_cta_mto: "5000000006",
+        cod_transaccion: "TRX-01",
+        cod_accion: "ACC-01",
+        fec_hora_fin: "20261018092500000",
+        duracion_seg: 1500,
+        estado_accion: "R",
+        ant_accion_cta: "0000000",
+        es_reproceso: false,
+        cod_isla: "ISL2",
+        cod_tecnico: "100003",
+        observacion: "Inspección de alimentación de papel y desmontaje.",
+        origen: "DEMO"
+      },
+      {
+        prr: "0000012",
+        cod_cta_mto: "5000000006",
+        cod_transaccion: "TRX-02",
+        cod_accion: "ACC-02",
+        fec_hora_fin: "20261018100500000",
+        duracion_seg: 2400,
+        estado_accion: "R",
+        ant_accion_cta: "0000011",
+        es_reproceso: false,
+        cod_isla: "ISL2",
+        cod_tecnico: "100003",
+        observacion: "Limpieza de guías y reemplazo de rodillo de arrastre.",
+        origen: "DEMO"
+      },
+      {
+        prr: "0000013",
+        cod_cta_mto: "5000000006",
+        cod_transaccion: "TRX-03",
+        cod_accion: "ACC-03",
+        fec_hora_fin: "20261018102500000",
+        duracion_seg: 1200,
+        estado_accion: "R",
+        ant_accion_cta: "0000012",
+        es_reproceso: false,
+        cod_isla: "ISL2",
+        cod_tecnico: "100003",
+        observacion: "Calibración mecánica y prueba de impresión continua.",
+        origen: "DEMO"
       }
     ],
 
@@ -2215,6 +2407,13 @@
         cod_repuesto: "REP003",
         cantidad: 1,
         precio_unit: 18.50,
+        origen: "DEMO"
+      },
+      {
+        cod_cta_mto: "5000000006",
+        cod_repuesto: "REPIM001",
+        cantidad: 1,
+        precio_unit: 42.00,
         origen: "DEMO"
       }
     ],
@@ -2397,10 +2596,10 @@
     ultimaCorridaBatch: null,
     ultimoComprobanteVenta: null,
     ultimoCambioLive: null,
-    secuenciaLote: 20260008,
-    secuenciaTicket: 1000000111,
-    secuenciaCuentaMto: 5000000006,
-    secuenciaPrrAccion: 11,
+    secuenciaLote: 20260010,
+    secuenciaTicket: 1000000113,
+    secuenciaCuentaMto: 5000000008,
+    secuenciaPrrAccion: 14,
     secuenciaPrrMonitoreo: 4,
     secuenciaVenta: 1
   };
@@ -2415,7 +2614,10 @@
       { cod_lote: "20260104", cod_ticket: "1000000204", cod_serv: "SRVL01", fecha: fechaMañana, cod_isla: "ISL2", cod_tecnico: "100003", hora_inicio: "1400", hora_fin: "1500", maq: "Estación térmica IR-200 / Kit ESD" },
       { cod_lote: "20260105", cod_ticket: "1000000205", cod_serv: "SRVL03", fecha: fechaMañana, cod_isla: "ISL1", cod_tecnico: "100003", hora_inicio: "1530", hora_fin: "1620", maq: "Kit ESD / Probador teclado laptop" },
       { cod_lote: "20260106", cod_ticket: "1000000206", cod_serv: "SRV001", fecha: fechaMas3, cod_isla: "ISL1", cod_tecnico: "100001", hora_inicio: "1000", hora_fin: "1100", maq: "Estación térmica IR-200 / Cámara P-300" },
-      { cod_lote: "20260107", cod_ticket: "1000000207", cod_serv: "SRVL01", fecha: fechaMas3, cod_isla: "ISL2", cod_tecnico: "100003", hora_inicio: "1100", hora_fin: "1200", maq: "Estación térmica IR-200 / Kit ESD" }
+      { cod_lote: "20260107", cod_ticket: "1000000207", cod_serv: "SRVL01", fecha: fechaMas3, cod_isla: "ISL2", cod_tecnico: "100003", hora_inicio: "1100", hora_fin: "1200", maq: "Estación térmica IR-200 / Kit ESD" },
+      { cod_lote: "20260108", cod_ticket: "1000000208", cod_serv: "SRVI01", fecha: fechaMañana, cod_isla: "ISL2", cod_tecnico: "100003", hora_inicio: "0900", hora_fin: "1030", maq: "Kit de calibración mecánica / Mesa ESD" },
+      { cod_lote: "20260109", cod_ticket: "1000000209", cod_serv: "SRVT02", fecha: fechaMañana, cod_isla: "ISL3", cod_tecnico: "100002", hora_inicio: "1300", hora_fin: "1345", maq: "Estación térmica IR-200 / Cámara P-300" },
+      { cod_lote: "20260110", cod_ticket: "1000000210", cod_serv: "SRVD01", fecha: fechaMañana, cod_isla: "ISL2", cod_tecnico: "100004", hora_inicio: "1630", hora_fin: "1730", maq: "Soplador antiestático / Kit ESD" }
     ];
     return {
       lotes: specs.map(function (sp) {
@@ -2478,7 +2680,7 @@
 
   function buildSupConsultaSnapshot(srcState, fecCorteYmd) {
     var src = srcState || {};
-    var fecCorte = String(fecCorteYmd || "20261024").trim();
+    var fecCorte = String(fecCorteYmd || DEMO_META.fechaCorteDemo || "20261024").trim();
     var clientes = Array.isArray(src.MAESTRA_CLIENTES) ? src.MAESTRA_CLIENTES : [];
     var activosAll = Array.isArray(src.MAESTRA_ACTIVOS) ? src.MAESTRA_ACTIVOS : [];
     var familias = Array.isArray(src.CATALOGO_FAMILIAS) ? src.CATALOGO_FAMILIAS : [];
@@ -2924,9 +3126,9 @@
     var future = buildFutureDemoEntries(tomorrowYmd, plus3Ymd);
     for (var i = 0; i < future.lotes.length; i++) base.MAESTRA_LOTE_TICKETS.push(future.lotes[i]);
     for (var j = 0; j < future.tickets.length; j++) base.MAESTRA_TICKETS.push(future.tickets[j]);
-    base.secuenciaLote = Math.max(Number(base.secuenciaLote || 0), 20260108);
-    base.secuenciaTicket = Math.max(Number(base.secuenciaTicket || 0), 1000000208);
-    base.SUP_CONSULTA_CRITICA_CLIENTE = buildSupConsultaSnapshot(base, "20261024");
+    base.secuenciaLote = Math.max(Number(base.secuenciaLote || 0), 20260111);
+    base.secuenciaTicket = Math.max(Number(base.secuenciaTicket || 0), 1000000211);
+    base.SUP_CONSULTA_CRITICA_CLIENTE = buildSupConsultaSnapshot(base, DEMO_META.fechaCorteDemo);
     return base;
   }
 

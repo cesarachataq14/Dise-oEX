@@ -425,7 +425,7 @@
         prrMax = Math.max(prrMax, parseInt(savedState.BITACORA_ACCIONES_MTO[api].prr, 10) || 0);
       }
 
-      var demoLoteIds = ["20260004", "20260006", "20260007", "20260101", "20260102", "20260103", "20260104", "20260105", "20260106", "20260107"];
+      var demoLoteIds = ["20260004", "20260006", "20260007", "20260008", "20260009", "20260101", "20260102", "20260103", "20260104", "20260105", "20260106", "20260107", "20260108", "20260109", "20260110"];
       var todayDemo = getLimaTodayYmd();
       var futureDemoOffsets = {
         "20260101": 1,
@@ -434,7 +434,10 @@
         "20260104": 1,
         "20260105": 1,
         "20260106": 3,
-        "20260107": 3
+        "20260107": 3,
+        "20260108": 1,
+        "20260109": 1,
+        "20260110": 1
       };
       for (var dl = 0; dl < demoLoteIds.length; dl++) {
         var dlId = demoLoteIds[dl];
@@ -477,15 +480,40 @@
         changed = true;
       }
 
+      if (Array.isArray(seed.DETALLE_TICKET_REPUESTOS) && Array.isArray(savedState.DETALLE_TICKET_REPUESTOS)) {
+        for (var dr = 0; dr < seed.DETALLE_TICKET_REPUESTOS.length; dr++) {
+          var sDet = seed.DETALLE_TICKET_REPUESTOS[dr];
+          var detExists = savedState.DETALLE_TICKET_REPUESTOS.some(function (d) {
+            return d.cod_cta_mto === sDet.cod_cta_mto && d.cod_repuesto === sDet.cod_repuesto;
+          });
+          if (!detExists) {
+            savedState.DETALLE_TICKET_REPUESTOS.push(clone(sDet));
+            changed = true;
+          }
+        }
+      }
+
       savedState.secuenciaLote = Math.max(Number(savedState.secuenciaLote || 0), Number(seed.secuenciaLote || 0));
       savedState.secuenciaTicket = Math.max(Number(savedState.secuenciaTicket || 0), Number(seed.secuenciaTicket || 0));
       savedState.secuenciaCuentaMto = Math.max(Number(savedState.secuenciaCuentaMto || 0), Number(seed.secuenciaCuentaMto || 0));
       savedState.secuenciaPrrAccion = Math.max(Number(savedState.secuenciaPrrAccion || 0), prrMax + 1);
     }
 
-    if (!savedState.SUP_CONSULTA_CRITICA_CLIENTE || !savedState.SUP_CONSULTA_CRITICA_CLIENTE.byKey || !savedState.SUP_CONSULTA_CRITICA_CLIENTE.watermark) {
+    var supRecLucia = savedState.SUP_CONSULTA_CRITICA_CLIENTE && savedState.SUP_CONSULTA_CRITICA_CLIENTE.byKey
+      ? savedState.SUP_CONSULTA_CRITICA_CLIENTE.byKey["01|45892134"]
+      : null;
+    var needsSupRebuild = !savedState.SUP_CONSULTA_CRITICA_CLIENTE ||
+      !savedState.SUP_CONSULTA_CRITICA_CLIENTE.byKey ||
+      !savedState.SUP_CONSULTA_CRITICA_CLIENTE.watermark ||
+      !supRecLucia ||
+      ["IMP001", "TAB001", "PC001"].some(function (serReq) {
+        return !(supRecLucia.activos || []).some(function (ax) { return ax.nro_serie === serReq; });
+      });
+    if (needsSupRebuild) {
       if (typeof global.buildSupConsultaSnapshot === "function") {
-        savedState.SUP_CONSULTA_CRITICA_CLIENTE = global.buildSupConsultaSnapshot(savedState, "20261024");
+        var corteBase = (savedState.SUP_CONSULTA_CRITICA_CLIENTE && savedState.SUP_CONSULTA_CRITICA_CLIENTE.fec_corte) ||
+          (global.DEMO_META && global.DEMO_META.fechaCorteDemo) || "20261024";
+        savedState.SUP_CONSULTA_CRITICA_CLIENTE = global.buildSupConsultaSnapshot(savedState, corteBase);
         changed = true;
       }
     }
@@ -1136,11 +1164,12 @@
   function validateDocument(tipoDoc, codCliente) {
     var doc = String(codCliente || "").trim();
     if (tipoDoc === "01") {
-      if (!/^\d{8}$/.test(doc)) return "Para DNI, el número de documento debe tener exactamente 8 dígitos numéricos.";
+      if (!/^\d{8}$/.test(doc)) return "Para DNI, ingresa exactamente 8 dígitos numéricos.";
     } else if (tipoDoc === "06") {
-      if (!/^\d{11}$/.test(doc)) return "Para RUC, el número de documento debe tener exactamente 11 dígitos numéricos.";
+      if (!/^\d{11}$/.test(doc)) return "Para RUC, ingresa exactamente 11 dígitos numéricos.";
     } else if (tipoDoc === "04") {
-      if (!/^[A-Z0-9]{9,12}$/i.test(doc)) return "Para Carné de extranjería, el número de documento debe tener entre 9 y 12 caracteres alfanuméricos.";
+      if (!doc) return "Ingresa tu número de Carné de extranjería (máximo 12 caracteres alfanuméricos).";
+      if (!/^[A-Za-z0-9]{1,12}$/.test(doc)) return "Para Carné de extranjería, ingresa solo letras y números (máximo 12 caracteres).";
     } else {
       return "Tipo de documento no válido. Elige DNI, RUC o Carné de extranjería.";
     }
@@ -1148,17 +1177,7 @@
   }
 
   function validateVentaDocument(tipoDoc, codCliente) {
-    var doc = String(codCliente || "").trim();
-    if (tipoDoc === "01") {
-      if (!/^\d{7}$/.test(doc)) return "Para DNI, ingresa exactamente 7 dígitos numéricos.";
-    } else if (tipoDoc === "06") {
-      if (!/^\d{11}$/.test(doc)) return "Para RUC, ingresa exactamente 11 dígitos numéricos.";
-    } else if (tipoDoc === "04") {
-      if (!/^\d{8}$/.test(doc)) return "Para Carné de extranjería, ingresa exactamente 8 dígitos numéricos.";
-    } else {
-      return "Tipo de documento no válido. Elige DNI, RUC o Carné de extranjería.";
-    }
-    return null;
+    return validateDocument(tipoDoc, codCliente);
   }
 
   function buildQuoteSignature(params) {
@@ -1968,7 +1987,7 @@
         nro_serie: commInfo.nro_serie,
         cod_tecnico: ticket.cod_tecnico,
         cod_isla: ticket.cod_isla,
-        fec_mto: ticket.fecha,
+        fec_mto: global.DEMO_META.fechaDemo,
         duracion_real_seg: 0,
         tot_act_prog: totalEtapas,
         tot_act_realiz: 0,
@@ -2415,7 +2434,7 @@
 
       var activo = draft.MAESTRA_ACTIVOS.find(function (a) { return a.nro_serie === cuenta.nro_serie; });
       if (activo) {
-        activo.fec_ult_mto = cuenta.fec_mto;
+        activo.fec_ult_mto = global.DEMO_META.fechaDemo;
         activo.ult_cod_cta_mto = cuenta.cod_cta_mto;
       }
 
@@ -3038,9 +3057,9 @@
       };
 
       draft.ultimoCambioLive = {
-        cod_lote: "LOAD",
+        cod_lote: "CORTE",
         cod_ticket: fecCorte,
-        evento: "Corte nocturno LOAD (" + formatDateDisplay(fecCorte) + ")"
+        evento: "Actualización de consolidado (" + formatDateDisplay(fecCorte) + ")"
       };
 
       return { ok: true, fec_corte: fecCorte, total_clientes: newKeys.length };
@@ -4538,8 +4557,10 @@
     var docPlaceholder = v.tipo_doc === "06"
       ? "11 dígitos (ej. 00123456789)"
       : v.tipo_doc === "04"
-        ? "8 dígitos (ej. 00123456)"
-        : "7 dígitos (ej. 0123456)";
+        ? "Hasta 12 caracteres (ej. 0012345678AB)"
+        : "8 dígitos (ej. 01234567)";
+    var docMaxLen = v.tipo_doc === "06" ? 11 : v.tipo_doc === "04" ? 12 : 8;
+    var docInputMode = v.tipo_doc === "04" ? "text" : "numeric";
 
     var docInlineErr = v.cod_cliente ? validateVentaDocument(v.tipo_doc, v.cod_cliente) : "";
     var tomorrowIso = getLimaTomorrowIso();
@@ -4713,7 +4734,7 @@
       '<option value="06"' + (v.tipo_doc === "06" ? " selected" : "") + '>RUC</option>' +
       '<option value="04"' + (v.tipo_doc === "04" ? " selected" : "") + '>Carné de extranjería</option>' +
       '</select></div>' +
-      '<div class="field"><label for="venta-cliente">Número de documento</label><input id="venta-cliente" class="mono" type="text" inputmode="numeric" placeholder="' + esc(docPlaceholder) + '" value="' + esc(v.cod_cliente) + '"><div id="venta-doc-error" class="subtle" style="color:#b91c1c;margin-top:2px">' + esc(docInlineErr || "") + '</div></div>' +
+      '<div class="field"><label for="venta-cliente">Número de documento</label><input id="venta-cliente" class="mono" type="text" inputmode="' + docInputMode + '" maxlength="' + docMaxLen + '" placeholder="' + esc(docPlaceholder) + '" value="' + esc(v.cod_cliente) + '"><div id="venta-doc-error" class="subtle" style="color:#b91c1c;margin-top:2px">' + esc(docInlineErr || "") + '</div></div>' +
       '<div class="field"><label for="venta-serie">Número de serie</label>' + serieSelectHtml + '</div>' +
       '<div class="field"><label>Categoría del equipo</label><div id="venta-familia-text" class="readonly-field-box' + (activoMatch ? '' : ' muted') + '">' + esc(categoriaDisplay) + '</div></div>' +
       '<div class="field"><label for="venta-serv">Servicio</label><select id="venta-serv"' + (ventaServiciosFiltrados.length === 0 ? ' disabled' : '') + '>' +
@@ -5845,6 +5866,75 @@
     return datePart ? (datePart + " · " + detail) : detail;
   }
 
+  function resolveSupTicketStageName(srcState, act) {
+    if (!srcState || !act || !act.cod_ticket_act || String(act.cod_ticket_act) === "0") return "";
+    var tk = (srcState.MAESTRA_TICKETS || []).find(function (t) { return t.cod_ticket === act.cod_ticket_act; });
+    if (!tk) return "";
+    var lote = (srcState.MAESTRA_LOTE_TICKETS || []).find(function (l) { return l.cod_lote === tk.cod_lote; });
+    var srv = lote ? getServiceByCode(srcState, lote.cod_serv) : null;
+    var prot = srv ? getProtocolByCode(srcState, srv.cod_protocolo) : null;
+    if (!prot || !Array.isArray(prot.etapas) || prot.etapas.length === 0) return "";
+
+    var cuenta = getCuentaByTicket(srcState, tk.cod_lote, tk.cod_ticket);
+    if (cuenta) {
+      var accs = (srcState.BITACORA_ACCIONES_MTO || []).filter(function (a) { return a.cod_cta_mto === cuenta.cod_cta_mto; });
+      if (accs.length > 0) {
+        var lastAcc = accs[accs.length - 1];
+        var baseAcc = String(lastAcc.cod_accion || "").replace(/R\d*$/, "");
+        var etMatch = prot.etapas.find(function (et) { return et.cod_accion === baseAcc; });
+        if (etMatch && etMatch.desc_etapa) return etMatch.desc_etapa;
+      }
+    }
+    var faseNum = Number(act.ult_fase_evt || 0);
+    if (faseNum >= 1 && faseNum <= prot.etapas.length && prot.etapas[faseNum - 1]) {
+      return prot.etapas[faseNum - 1].desc_etapa || "";
+    }
+    return "";
+  }
+
+  function describeAssetSituation(srcState, act) {
+    if (!act) return { label: "OK", badgeCls: "badge-ok", reason: "Sin servicios registrados" };
+    if (act.situacion_act !== "A") {
+      return {
+        label: "OK",
+        badgeCls: "badge-ok",
+        reason: Number(act.tot_mto_realiz || 0) > 0 ? "Último servicio completado" : "Sin servicios registrados"
+      };
+    }
+
+    var st = String(act.ult_estado_op || " ");
+    var fase = Number(act.ult_fase_evt || 0);
+    var stageName = resolveSupTicketStageName(srcState, act);
+    var servName = act.desc_serv_act && String(act.desc_serv_act).trim() ? String(act.desc_serv_act).trim() : "";
+
+    if (st === "F") {
+      return {
+        label: "Falla en taller",
+        badgeCls: "badge-danger",
+        reason: stageName ? (stageName + " · requiere reproceso") : "Requiere reproceso en taller"
+      };
+    }
+    if (st === "V" && fase === 0) {
+      return {
+        label: "Pendiente de ingreso a taller",
+        badgeCls: "badge-info",
+        reason: servName ? ("Pagado · " + servName) : "Servicio pagado pendiente de ingreso"
+      };
+    }
+    if (st === "R" && fase === 0) {
+      return {
+        label: "Reservado",
+        badgeCls: "badge-warn",
+        reason: servName ? ("Pendiente de pago · " + servName) : "Pendiente de pago"
+      };
+    }
+    return {
+      label: "En mantenimiento",
+      badgeCls: "badge-info",
+      reason: stageName || (servName ? ("En taller · " + servName) : "En atención en taller")
+    };
+  }
+
   function renderConsulta() {
     var body = document.getElementById("consulta-body");
     if (!body) return;
@@ -5883,26 +5973,25 @@
     } else if (resPos && resPos.posicion) {
       var pos = resPos.posicion;
       var totalSolic = Number(resPos.total_solicitados || 0);
-      var isCliAlert = pos.situacion_cli === "A";
       var catTxt = pos.cat_cliente === "F" ? "Fiel" : "Nuevo";
       var estTxt = pos.estado_cli === "A" ? "Activo" : "Inactivo";
-      var corteTxt = "Datos consolidados al " + formatDateDisplay(pos.fec_corte) +
+      var fechaCorteDisplay = pos.fec_corte && pos.fec_corte !== "0" ? formatDateDisplay(pos.fec_corte) : formatDateDisplay(global.DEMO_META.fechaCorteDemo);
+      var corteTxt = "Datos consolidados al " + fechaCorteDisplay +
         (resPos.ajustes_dia_aplicados > 0
-          ? (" · actualizado con " + resPos.ajustes_dia_aplicados + " movimiento(s) de hoy")
+          ? (" · " + resPos.ajustes_dia_aplicados + " movimiento(s) del día")
           : "");
 
       var resumenCard =
         '<div class="card" id="posicion-resumen-card">' +
         '<div class="card-header">' +
         '<h3 class="card-title">Resumen de la cuenta</h3>' +
-        '<span class="badge ' + (isCliAlert ? "badge-danger" : "badge-ok") + '" id="posicion-semaforo-global">' + (isCliAlert ? "ALERTA" : "OK") + '</span>' +
+        '<span class="counter-chip" id="posicion-fecha-corte">' + esc(corteTxt) + '</span>' +
         '</div>' +
         '<div class="card-body">' +
-        '<div class="callout ' + (isCliAlert ? "callout-danger" : "callout-ok") + '" style="margin-bottom:12px">' +
-        '<div class="btn-row" style="justify-content:space-between;flex-wrap:wrap">' +
-        '<div><strong>Estado general:</strong> <span class="badge ' + (isCliAlert ? "badge-danger" : "badge-ok") + '">' + (isCliAlert ? "ALERTA" : "OK") + '</span> · <strong>' + esc(formatDocTypeLabel(pos.tipo_doc) + " " + pos.cod_cliente) + '</strong> · Categoría: ' + esc(catTxt) + ' · Estado: ' + esc(estTxt) + '</div>' +
-        '<div class="subtle" id="posicion-fecha-corte">' + esc(corteTxt) + '</div>' +
-        '</div>' +
+        '<div class="pos-account-meta">' +
+        '<span><strong>' + esc(formatDocTypeLabel(pos.tipo_doc) + " " + pos.cod_cliente) + '</strong></span>' +
+        '<span>Categoría: ' + esc(catTxt) + '</span>' +
+        '<span>Estado: ' + esc(estTxt) + '</span>' +
         '</div>' +
         '<div class="stat-grid">' +
         '<div class="stat-box"><div class="stat-label">Monto acumulado</div><div class="stat-value mono">' + esc(formatMoney(pos.monto_total)) + '</div></div>' +
@@ -5923,35 +6012,34 @@
         (pos.activos.length === 0
           ? '<div class="empty-state">No hay equipos registrados en esta cuenta.</div>'
           : '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
-            '<th>Número de serie</th>' +
+            '<th>Equipo y situación</th>' +
             '<th>Familia</th>' +
-            '<th class="num">Uso acumulado</th>' +
-            '<th>Último mantenimiento</th>' +
-            '<th class="num">Realizados / Pendientes</th>' +
-            '<th class="num">Fallas registradas</th>' +
-            '<th>Último ticket</th>' +
             '<th>Servicio</th>' +
-            '<th>Último avance</th>' +
-            '<th>Estado</th>' +
+            '<th>Último ticket</th>' +
+            '<th class="num">Realizados / Pendientes</th>' +
+            '<th>Último mantenimiento</th>' +
+            '<th class="num">Uso acumulado</th>' +
+            '<th class="num">Fallas registradas</th>' +
             '</tr></thead><tbody>' +
             pos.activos.map(function (act) {
-              var isActAlert = act.situacion_act === "A";
+              var sit = describeAssetSituation(state, act);
               var ticketTxt = act.cod_ticket_act && String(act.cod_ticket_act) !== "0" ? act.cod_ticket_act : "Sin ticket";
               var servTxt = act.desc_serv_act && String(act.desc_serv_act).trim() ? act.desc_serv_act : "Sin servicio";
               var ultMtoTxt = act.fec_ult_mto && String(act.fec_ult_mto) !== "0" ? formatDateDisplay(act.fec_ult_mto) : "Sin registro";
               var usoTxt = Number(act.metrica_acum || 0).toLocaleString("en-US");
               return (
                 '<tr>' +
-                '<td class="mono strong">' + esc(act.nro_serie) + '</td>' +
+                '<td><div class="pos-equipo-cell">' +
+                '<div class="pos-equipo-head"><span class="mono strong">' + esc(act.nro_serie) + '</span><span class="badge ' + sit.badgeCls + '">' + esc(sit.label) + '</span></div>' +
+                '<div class="pos-equipo-reason">' + esc(sit.reason) + '</div>' +
+                '</div></td>' +
                 '<td>' + esc(act.nom_familia) + '</td>' +
-                '<td class="num mono">' + esc(usoTxt) + '</td>' +
-                '<td class="mono">' + esc(ultMtoTxt) + '</td>' +
-                '<td class="num mono">' + act.tot_mto_realiz + ' / ' + act.tot_mto_pend + '</td>' +
-                '<td class="num mono">' + act.tot_fallas_hist + '</td>' +
-                '<td class="mono">' + esc(ticketTxt) + '</td>' +
                 '<td>' + esc(servTxt) + '</td>' +
-                '<td>' + esc(formatSupLastEventAndPhase(act)) + '</td>' +
-                '<td><span class="badge ' + (isActAlert ? "badge-danger" : "badge-ok") + '">' + (isActAlert ? "ALERTA" : "OK") + '</span></td>' +
+                '<td class="mono">' + esc(ticketTxt) + '</td>' +
+                '<td class="num mono">' + act.tot_mto_realiz + ' / ' + act.tot_mto_pend + '</td>' +
+                '<td class="mono">' + esc(ultMtoTxt) + '</td>' +
+                '<td class="num mono">' + esc(usoTxt) + '</td>' +
+                '<td class="num mono">' + act.tot_fallas_hist + '</td>' +
                 '</tr>'
               );
             }).join("") +

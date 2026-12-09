@@ -1638,3 +1638,35 @@ table.compact-table tbody tr.row-highlight {
     min-width: 0;
   }
 }
+
+/* Posición consolidada: metadata neutra y situación junto al número de serie */
+.pos-account-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pos-equipo-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 170px;
+}
+
+.pos-equipo-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pos-equipo-reason {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
