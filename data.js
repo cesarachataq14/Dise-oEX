@@ -2229,6 +2229,466 @@
     };
   }
 
+  var SUP_CONSULTA_CRITICA_META = {
+    nombre_tabla: "SUP_CONSULTA_CRITICA_CLIENTE",
+    ubicacion_arquitectura: "SISTEMA -> ON LINE -> GERENCIAL -> CONSULTA",
+    organizacion: "Indexada con longitud variable (Online Solo Lectura)",
+    clave_primaria: "PK(tipo_doc, cod_cliente)",
+    clave_posicion: "(13, 0)",
+    bytes_cabecera: 47,
+    bytes_por_activo: 124,
+    formula_rl: "RL = 47 + (N x 124) B",
+    intervalo_control_bytes: 1024,
+    esplib_ic_pct: 0,
+    esplib_ac_pct: 0,
+    regeneracion: "Regeneración nocturna íntegra mediante LOAD (0 INSERT y 0 crecimiento en Online)"
+  };
+
+  function buildSupConsultaKey(tipoDoc, codCliente) {
+    return String(tipoDoc || "").trim().padStart(2, "0") + "|" + String(codCliente || "").trim();
+  }
+
+  function buildSupConsultaSnapshot(srcState, fecCorteYmd) {
+    var src = srcState || {};
+    var fecCorte = String(fecCorteYmd || "20261024").trim();
+    var clientes = Array.isArray(src.MAESTRA_CLIENTES) ? src.MAESTRA_CLIENTES : [];
+    var activosAll = Array.isArray(src.MAESTRA_ACTIVOS) ? src.MAESTRA_ACTIVOS : [];
+    var familias = Array.isArray(src.CATALOGO_FAMILIAS) ? src.CATALOGO_FAMILIAS : [];
+    var servicios = Array.isArray(src.CATALOGO_SERVICIOS) ? src.CATALOGO_SERVICIOS : [];
+    var protocolos = Array.isArray(src.CATALOGO_PROTOCOLOS) ? src.CATALOGO_PROTOCOLOS : [];
+    var lotes = Array.isArray(src.MAESTRA_LOTE_TICKETS) ? src.MAESTRA_LOTE_TICKETS : [];
+    var tickets = Array.isArray(src.MAESTRA_TICKETS) ? src.MAESTRA_TICKETS : [];
+    var cuentas = Array.isArray(src.CUENTA_MANTENIMIENTO) ? src.CUENTA_MANTENIMIENTO : [];
+    var accionesAll = Array.isArray(src.BITACORA_ACCIONES_MTO) ? src.BITACORA_ACCIONES_MTO : [];
+    var sensoresAll = Array.isArray(src.BITACORA_MONITOREO_SENSORES) ? src.BITACORA_MONITOREO_SENSORES : [];
+    var movsAll = Array.isArray(src.BITACORA_MOV_CANAL) ? src.BITACORA_MOV_CANAL : [];
+
+    var famById = {};
+    for (var fi = 0; fi < familias.length; fi++) famById[familias[fi].cod_familia] = familias[fi];
+    var srvById = {};
+    for (var si = 0; si < servicios.length; si++) srvById[servicios[si].cod_serv] = servicios[si];
+    var protById = {};
+    for (var pi = 0; pi < protocolos.length; pi++) protById[protocolos[pi].cod_protocolo] = protocolos[pi];
+    var loteById = {};
+    for (var li = 0; li < lotes.length; li++) loteById[lotes[li].cod_lote] = lotes[li];
+
+    function cmpMovOrder(a, b) {
+      if ((a.fec_mov || "") !== (b.fec_mov || "")) return (a.fec_mov || "") < (b.fec_mov || "") ? -1 : 1;
+      if ((a.hor_mov || "") !== (b.hor_mov || "")) return (a.hor_mov || "") < (b.hor_mov || "") ? -1 : 1;
+      return (parseInt(a.corr, 10) || 0) - (parseInt(b.corr, 10) || 0);
+    }
+
+    // Recopilar acciones/sensores hasta fecCorte para construir watermark
+    var maxPrrAcc = 0;
+    var accByCtaCutoff = {};
+    for (var ai = 0; ai < accionesAll.length; ai++) {
+      var acc = accionesAll[ai];
+      var fecAcc = String(acc.fec_hora_fin || "").slice(0, 8);
+      if (fecAcc && fecAcc > fecCorte) continue;
+      maxPrrAcc = Math.max(maxPrrAcc, parseInt(acc.prr, 10) || 0);
+      if (!accByCtaCutoff[acc.cod_cta_mto]) accByCtaCutoff[acc.cod_cta_mto] = [];
+      accByCtaCutoff[acc.cod_cta_mto].push(acc);
+    }
+
+    var maxPrrMon = 0;
+    var senByCtaCutoff = {};
+    for (var mi = 0; mi < sensoresAll.length; mi++) {
+      var sen = sensoresAll[mi];
+      var fecSen = String(sen.fec_hora_lect || "").slice(0, 8);
+      if (fecSen && fecSen > fecCorte) continue;
+      maxPrrMon = Math.max(maxPrrMon, parseInt(sen.prr, 10) || 0);
+      if (!senByCtaCutoff[sen.cod_cta_mto]) senByCtaCutoff[sen.cod_cta_mto] = [];
+      senByCtaCutoff[sen.cod_cta_mto].push(sen);
+    }
+
+    // Reconstruir ciclos de BITACORA_MOV_CANAL hasta fecCorte
+    var movsCutoff = movsAll.filter(function (m) {
+      return m && m.estado_trx !== "L" && m.cod_lote && m.cod_ticket && (!m.fec_mov || m.fec_mov <= fecCorte);
+    }).slice().sort(cmpMovOrder);
+
+    var maxCorrNum = 0;
+    var openCycleByKey = {};
+    var cycleSeqByKey = {};
+    var cyclesCutoff = [];
+    for (var mvi = 0; mvi < movsCutoff.length; mvi++) {
+      var mv = movsCutoff[mvi];
+      maxCorrNum = Math.max(maxCorrNum, parseInt(mv.corr, 10) || 0);
+      var tKey = mv.cod_lote + "|" + mv.cod_ticket;
+      var cy = openCycleByKey[tKey];
+      if (!cy || mv.estado_trx === "R") {
+        cycleSeqByKey[tKey] = (cycleSeqByKey[tKey] || 0) + 1;
+        cy = {
+          key: tKey,
+          cycle_key: tKey + "#" + cycleSeqByKey[tKey],
+          cod_lote: mv.cod_lote,
+          cod_ticket: mv.cod_ticket,
+          tipo_doc: mv.tipo_doc,
+          cod_cliente: mv.cod_cliente,
+          nro_serie: mv.nro_serie,
+          cod_serv: mv.cod_serv,
+          first_fec: mv.fec_mov || "",
+          last_fec: mv.fec_mov || "",
+          last_estado: mv.estado_trx,
+          mto_operac: mv.mto_operac !== null && mv.mto_operac !== undefined ? Number(mv.mto_operac) : 0
+        };
+        cyclesCutoff.push(cy);
+        openCycleByKey[tKey] = cy;
+      } else {
+        cy.last_fec = mv.fec_mov || cy.last_fec;
+        cy.last_estado = mv.estado_trx;
+        if (mv.mto_operac !== null && mv.mto_operac !== undefined) {
+          cy.mto_operac = Number(mv.mto_operac);
+        }
+        if (mv.estado_trx === "A") {
+          delete openCycleByKey[tKey];
+        }
+      }
+    }
+
+    // Índice de tickets y cuentas
+    var ticketByKey = {};
+    for (var ti = 0; ti < tickets.length; ti++) {
+      var tk = tickets[ti];
+      ticketByKey[tk.cod_lote + "|" + tk.cod_ticket] = tk;
+    }
+    var cuentaByKey = {};
+    for (var ci = 0; ci < cuentas.length; ci++) {
+      var ct = cuentas[ci];
+      if (ct.estado_mto !== "X") {
+        cuentaByKey[ct.cod_lote + "|" + ct.cod_ticket] = ct;
+      }
+    }
+    var activoBySerie = {};
+    for (var asi = 0; asi < activosAll.length; asi++) {
+      if (activosAll[asi].estado !== "I") {
+        activoBySerie[String(activosAll[asi].nro_serie || "").toUpperCase()] = activosAll[asi];
+      }
+    }
+
+    // Estado consolidado por ticket hasta fecCorte (solo para evitar doble conteo en deltas Online)
+    var ticketStates = {};
+    var byKey = {};
+    var keys = [];
+
+    for (var k = 0; k < clientes.length; k++) {
+      var cli = clientes[k];
+      var pk = buildSupConsultaKey(cli.tipo_doc, cli.cod_cliente);
+      var cliBaseFecha = String(cli.fec_ult_act || "");
+      var baseMonto = Number(cli.monto_total !== undefined && cli.monto_total !== null ? cli.monto_total : (cli.monto_total_actual || 0));
+      var baseRlz = Number(cli.nro_total_serv_rlz || 0);
+      var basePend = Number(cli.nro_total_serv_pend || 0);
+      var baseAnu = Number(cli.nro_total_serv_anu || 0);
+
+      var cliActivos = activosAll.filter(function (a) {
+        return a.estado !== "I" && a.tipo_doc === cli.tipo_doc && a.cod_cliente === cli.cod_cliente;
+      });
+
+      // Preparar acumuladores por activo
+      var assetWork = {};
+      for (var ai2 = 0; ai2 < cliActivos.length; ai2++) {
+        var actObj = cliActivos[ai2];
+        var serieUp = String(actObj.nro_serie || "").toUpperCase();
+        assetWork[serieUp] = {
+          activo: actObj,
+          realiz: Number(actObj.tot_mto_realiz || 0),
+          pend: Number(actObj.tot_mto_pend || 0),
+          fallas: Number(actObj.tot_fallas_hist || 0),
+          fec_ult_mto: String(actObj.fec_ult_mto || "0") || "0",
+          events: []
+        };
+      }
+
+      // Descontar de tot_mto_pend semilla cualquier ticket semilla abierto con fecha > fecCorte (ej. 1000000107 al corte 20261024)
+      for (var cti = 0; cti < cuentas.length; cti++) {
+        var ctaSeed = cuentas[cti];
+        if (ctaSeed.estado_mto !== "P") continue;
+        var actSeed = activoBySerie[String(ctaSeed.nro_serie || "").toUpperCase()];
+        if (!actSeed || actSeed.tipo_doc !== cli.tipo_doc || actSeed.cod_cliente !== cli.cod_cliente) continue;
+        var tKeySeed = ctaSeed.cod_lote + "|" + ctaSeed.cod_ticket;
+        var hasMovSeed = movsAll.some(function (m) {
+          return m && m.estado_trx !== "L" && m.cod_lote === ctaSeed.cod_lote && m.cod_ticket === ctaSeed.cod_ticket;
+        });
+        var tkSeed = ticketByKey[tKeySeed];
+        var fecSeed = ctaSeed.fec_mto || (tkSeed ? tkSeed.fecha : "");
+        if (!hasMovSeed && fecSeed && fecSeed > fecCorte) {
+          var awS = assetWork[String(actSeed.nro_serie || "").toUpperCase()];
+          if (awS && awS.pend > 0) awS.pend -= 1;
+        }
+      }
+
+      var deltaMonto = 0;
+      var deltaRlz = 0;
+      var deltaPend = 0;
+      var deltaAnu = 0;
+      var seenKeysCliente = {};
+
+      // 1) Aplicar ciclos de canal <= fecCorte que sean posteriores a cliBaseFecha
+      for (var cyi = 0; cyi < cyclesCutoff.length; cyi++) {
+        var cyItem = cyclesCutoff[cyi];
+        if (cyItem.tipo_doc !== cli.tipo_doc || cyItem.cod_cliente !== cli.cod_cliente) continue;
+        seenKeysCliente[cyItem.key] = true;
+
+        var tkCy = ticketByKey[cyItem.key];
+        var ctaCy = cuentaByKey[cyItem.key];
+        var accCy = ctaCy ? (accByCtaCutoff[ctaCy.cod_cta_mto] || []) : [];
+        var senCy = ctaCy ? (senByCtaCutoff[ctaCy.cod_cta_mto] || []) : [];
+        var repMto = ctaCy ? Number(ctaCy.mto_repuestos || 0) : 0;
+        var serieCy = String(cyItem.nro_serie || (ctaCy && ctaCy.nro_serie) || "").toUpperCase();
+
+        var isAfterBase = !cliBaseFecha || cyItem.last_fec > cliBaseFecha;
+        var rlzInc = 0;
+        var pendInc = 0;
+        var anuInc = 0;
+        var mtoInc = 0;
+        var estadoCorte = cyItem.last_estado;
+
+        if (cyItem.last_estado === "A") {
+          anuInc = 1;
+        } else if (cyItem.last_estado === "R") {
+          pendInc = 1;
+        } else if (cyItem.last_estado === "V") {
+          var closedByCutoff = ctaCy && ctaCy.estado_mto === "C" && (!ctaCy.fec_mto || ctaCy.fec_mto <= fecCorte);
+          if ((tkCy && tkCy.estado_ticket === "E" && (!ctaCy || !ctaCy.fec_mto || ctaCy.fec_mto <= fecCorte)) || closedByCutoff) {
+            rlzInc = 1;
+            estadoCorte = "E";
+          } else {
+            pendInc = 1;
+          }
+          mtoInc = cyItem.mto_operac + repMto;
+        }
+
+        if (isAfterBase) {
+          deltaRlz += rlzInc;
+          deltaPend += pendInc;
+          deltaAnu += anuInc;
+          deltaMonto += mtoInc;
+        }
+
+        var fallasInc = accCy.filter(function (a) { return a.estado_accion === "F"; }).length;
+        ticketStates[cyItem.cycle_key] = {
+          estado_corte: estadoCorte,
+          mto_incluido: mtoInc,
+          pend_incluido: pendInc,
+          rlz_incluido: rlzInc,
+          anu_incluido: anuInc,
+          fallas_incluido: fallasInc,
+          acciones_incluido: accCy.length,
+          already_in_cli_base: !isAfterBase,
+          already_in_asset_base: false,
+          nro_serie: serieCy,
+          tipo_doc: cli.tipo_doc,
+          cod_cliente: cli.cod_cliente
+        };
+
+        if (cyItem.last_estado !== "A" && assetWork[serieCy]) {
+          var loteCy = loteById[cyItem.cod_lote];
+          var srvCy = loteCy ? srvById[loteCy.cod_serv] : srvById[cyItem.cod_serv];
+          var protCy = srvCy ? protById[srvCy.cod_protocolo] : null;
+          var ultAccCy = accCy.length ? accCy[accCy.length - 1] : null;
+          var ultSenCy = senCy.length ? senCy[senCy.length - 1] : null;
+          var hasUnresolvedFailCy = accCy.some(function (a) {
+            if (a.estado_accion !== "F") return false;
+            var baseA = String(a.cod_accion || "").replace(/R\d*$/, "");
+            return !accCy.some(function (b) {
+              return String(b.cod_accion || "").replace(/R\d*$/, "") === baseA &&
+                b.estado_accion === "R" && (parseInt(b.prr, 10) || 0) > (parseInt(a.prr, 10) || 0);
+            });
+          }) || (ultSenCy && ultSenCy.estado_lectura === "A");
+
+          var faseEvt = 0;
+          var estOp = "R";
+          var fecEvt = cyItem.last_fec || "0";
+          if (estadoCorte === "E") {
+            faseEvt = 6;
+            estOp = "C";
+            fecEvt = ultAccCy ? String(ultAccCy.fec_hora_fin).slice(0, 8) : (ctaCy ? ctaCy.fec_mto : cyItem.last_fec);
+          } else if (hasUnresolvedFailCy) {
+            estOp = "F";
+            fecEvt = ultAccCy ? String(ultAccCy.fec_hora_fin).slice(0, 8) : cyItem.last_fec;
+            if (ultAccCy && protCy && Array.isArray(protCy.etapas)) {
+              var etIdx = protCy.etapas.findIndex(function (et) { return et.cod_accion === String(ultAccCy.cod_accion).replace(/R\d*$/, ""); });
+              faseEvt = etIdx >= 0 ? Math.min(5, etIdx + 1) : 1;
+            } else {
+              faseEvt = 1;
+            }
+          } else if (accCy.length > 0) {
+            estOp = "R";
+            fecEvt = String(ultAccCy.fec_hora_fin).slice(0, 8) || cyItem.last_fec;
+            if (protCy && Array.isArray(protCy.etapas)) {
+              var etIdx2 = protCy.etapas.findIndex(function (et) { return et.cod_accion === String(ultAccCy.cod_accion).replace(/R\d*$/, ""); });
+              faseEvt = etIdx2 >= 0 ? Math.min(5, etIdx2 + 1) : Math.min(5, accCy.length);
+            } else {
+              faseEvt = Math.min(5, accCy.length);
+            }
+          } else if (cyItem.last_estado === "V") {
+            estOp = "V";
+            faseEvt = 0;
+          } else {
+            estOp = "R";
+            faseEvt = 0;
+          }
+
+          if (isAfterBase) {
+            if (estadoCorte === "E") assetWork[serieCy].realiz += 1;
+            else assetWork[serieCy].pend += 1;
+            assetWork[serieCy].fallas += fallasInc;
+            if (estadoCorte === "E" && fecEvt > assetWork[serieCy].fec_ult_mto) {
+              assetWork[serieCy].fec_ult_mto = fecEvt;
+            }
+          }
+          assetWork[serieCy].events.push({
+            cod_ticket: cyItem.cod_ticket,
+            desc_serv: srvCy ? srvCy.desc_serv : " ",
+            fec_evt: fecEvt || "0",
+            fase_evt: faseEvt,
+            estado_op: estOp
+          });
+        }
+      }
+
+      // 2) Tickets semilla cerrados/históricos en cuentas <= fecCorte (ej. 1000000101, 1000000102, 1000000108)
+      for (var cti2 = 0; cti2 < cuentas.length; cti2++) {
+        var cta = cuentas[cti2];
+        if (cta.estado_mto === "X") continue;
+        var serieUp2 = String(cta.nro_serie || "").toUpperCase();
+        if (!assetWork[serieUp2]) continue;
+        var tKey2 = cta.cod_lote + "|" + cta.cod_ticket;
+        if (seenKeysCliente[tKey2]) continue;
+
+        var tk2 = ticketByKey[tKey2];
+        var fecCta = String(cta.fec_mto || (tk2 ? tk2.fecha : "") || "");
+        if (fecCta && fecCta > fecCorte) continue;
+
+        var lote2 = loteById[cta.cod_lote];
+        var srv2 = lote2 ? srvById[lote2.cod_serv] : null;
+        var prot2 = srv2 ? protById[srv2.cod_protocolo] : null;
+        var acc2 = accByCtaCutoff[cta.cod_cta_mto] || [];
+        var ultAcc2 = acc2.length ? acc2[acc2.length - 1] : null;
+        var fallasCta = acc2.filter(function (a) { return a.estado_accion === "F"; }).length;
+
+        var estado2 = (tk2 && tk2.estado_ticket === "E") || cta.estado_mto === "C" ? "E" : "V";
+        var fecEvt2 = ultAcc2 ? String(ultAcc2.fec_hora_fin).slice(0, 8) : (fecCta || "0");
+        var fase2 = estado2 === "E" ? 6 : (acc2.length > 0 ? Math.min(5, acc2.length) : 0);
+        var estOp2 = estado2 === "E" ? "C" : (acc2.length > 0 ? "R" : "V");
+        if (estado2 !== "E" && acc2.some(function (a) { return a.estado_accion === "F"; })) estOp2 = "F";
+
+        if (estado2 === "E" && (!cliBaseFecha || fecCta > cliBaseFecha)) {
+          // Si hubiese una cuenta cerrada posterior a fec_ult_act no presente en MAESTRA_CLIENTES, ya se considera en el corte
+          deltaRlz += 1;
+          deltaMonto += (srv2 ? Number(srv2.tarifa || 0) : 0) + Number(cta.mto_repuestos || 0);
+          ticketStates[tKey2 + "#0"] = {
+            estado_corte: "E",
+            mto_incluido: (srv2 ? Number(srv2.tarifa || 0) : 0) + Number(cta.mto_repuestos || 0),
+            pend_incluido: 0,
+            rlz_incluido: 1,
+            anu_incluido: 0,
+            fallas_incluido: fallasCta,
+            acciones_incluido: acc2.length,
+            already_in_cli_base: false,
+            already_in_asset_base: false,
+            nro_serie: serieUp2,
+            tipo_doc: cli.tipo_doc,
+            cod_cliente: cli.cod_cliente
+          };
+        } else {
+          ticketStates[tKey2 + "#0"] = {
+            estado_corte: estado2,
+            mto_incluido: (srv2 ? Number(srv2.tarifa || 0) : 0) + Number(cta.mto_repuestos || 0),
+            pend_incluido: estado2 === "V" ? 1 : 0,
+            rlz_incluido: estado2 === "E" ? 1 : 0,
+            anu_incluido: 0,
+            fallas_incluido: fallasCta,
+            acciones_incluido: acc2.length,
+            already_in_cli_base: true,
+            already_in_asset_base: true,
+            nro_serie: serieUp2,
+            tipo_doc: cli.tipo_doc,
+            cod_cliente: cli.cod_cliente
+          };
+        }
+
+        assetWork[serieUp2].events.push({
+          cod_ticket: cta.cod_ticket,
+          desc_serv: srv2 ? srv2.desc_serv : " ",
+          fec_evt: fecEvt2,
+          fase_evt: fase2,
+          estado_op: estOp2
+        });
+      }
+
+      // Construir arreglo variable de activos (124 B por activo)
+      var activosOut = [];
+      for (var ai3 = 0; ai3 < cliActivos.length; ai3++) {
+        var actRec = cliActivos[ai3];
+        var sKey = String(actRec.nro_serie || "").toUpperCase();
+        var aw = assetWork[sKey];
+        var famObj = famById[actRec.cod_familia];
+        var nomFamilia = famObj ? famObj.nom_familia : actRec.cod_familia;
+
+        aw.events.sort(function (ea, eb) {
+          if (ea.fec_evt !== eb.fec_evt) return ea.fec_evt < eb.fec_evt ? 1 : -1;
+          return String(eb.cod_ticket).localeCompare(String(ea.cod_ticket));
+        });
+        var lastEvt = aw.events[0] || null;
+
+        var ultEstadoOp = lastEvt ? lastEvt.estado_op : " ";
+        var situacionAct = (ultEstadoOp === "F" || aw.pend > 0 || ultEstadoOp === "R" || ultEstadoOp === "V") ? "A" : "O";
+
+        activosOut.push({
+          nro_serie: actRec.nro_serie,
+          nom_familia: nomFamilia,
+          metrica_acum: Number(actRec.metrica_acum || 0),
+          fec_ult_mto: aw.fec_ult_mto || "0",
+          tot_mto_realiz: aw.realiz,
+          tot_mto_pend: aw.pend,
+          tot_fallas_hist: aw.fallas,
+          cod_ticket_act: lastEvt ? lastEvt.cod_ticket : "0",
+          desc_serv_act: lastEvt ? lastEvt.desc_serv : " ",
+          ult_fec_evt: lastEvt ? lastEvt.fec_evt : "0",
+          ult_fase_evt: lastEvt ? lastEvt.fase_evt : 0,
+          ult_estado_op: ultEstadoOp,
+          situacion_act: situacionAct
+        });
+      }
+
+      var totalRlz = baseRlz + deltaRlz;
+      var totalPend = basePend + deltaPend;
+      var totalAnu = baseAnu + deltaAnu;
+      var totalMonto = Number((baseMonto + deltaMonto).toFixed(2));
+      var situacionCli = (totalPend > 0 || activosOut.some(function (ax) { return ax.situacion_act === "A"; })) ? "A" : "O";
+
+      byKey[pk] = {
+        tipo_doc: cli.tipo_doc,
+        cod_cliente: cli.cod_cliente,
+        cat_cliente: cli.cat_cliente,
+        monto_total: totalMonto,
+        nro_total_serv_rlz: totalRlz,
+        nro_total_serv_pend: totalPend,
+        nro_total_serv_anu: totalAnu,
+        estado_cli: cli.estado || "A",
+        situacion_cli: situacionCli,
+        fec_corte: fecCorte,
+        cant_activos: activosOut.length,
+        activos: activosOut
+      };
+      keys.push(pk);
+    }
+
+    return {
+      fec_corte: fecCorte,
+      meta_fisica: SUP_CONSULTA_CRITICA_META,
+      watermark: {
+        fec_corte: fecCorte,
+        max_corr_num: maxCorrNum,
+        max_prr_accion: maxPrrAcc,
+        max_prr_monitoreo: maxPrrMon,
+        ticket_states: ticketStates
+      },
+      keys: keys,
+      byKey: byKey
+    };
+  }
+
   function createInitialState() {
     var base = JSON.parse(JSON.stringify(DEMO_SEED));
     var tomorrowYmd = getLimaDateYmd(1);
@@ -2238,11 +2698,15 @@
     for (var j = 0; j < future.tickets.length; j++) base.MAESTRA_TICKETS.push(future.tickets[j]);
     base.secuenciaLote = Math.max(Number(base.secuenciaLote || 0), 20260108);
     base.secuenciaTicket = Math.max(Number(base.secuenciaTicket || 0), 1000000208);
+    base.SUP_CONSULTA_CRITICA_CLIENTE = buildSupConsultaSnapshot(base, "20261024");
     return base;
   }
 
   global.getLimaDateIso = getLimaDateIso;
   global.getLimaDateYmd = getLimaDateYmd;
+  global.SUP_CONSULTA_CRITICA_META = SUP_CONSULTA_CRITICA_META;
+  global.buildSupConsultaKey = buildSupConsultaKey;
+  global.buildSupConsultaSnapshot = buildSupConsultaSnapshot;
   global.DEMO_META = DEMO_META;
   global.DEMO_SEED = DEMO_SEED;
   global.createInitialState = createInitialState;

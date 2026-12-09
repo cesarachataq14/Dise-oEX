@@ -33,11 +33,11 @@
 
   var ROLE_CONFIG = {
     cliente: {
-      defaultView: "venta",
+      defaultView: "consulta",
       nav: [
+        { view: "consulta", label: "Posición Consolidada del Cliente" },
         { view: "venta", label: "Venta y reserva online" },
-        { view: "mis_servicios", label: "Mis servicios" },
-        { view: "consulta", label: "Consulta crítica" }
+        { view: "mis_servicios", label: "Mis servicios" }
       ]
     },
     gerente: {
@@ -87,8 +87,8 @@
       subtitle: "Historial operativo por técnico (sin datos personales del cliente)"
     },
     consulta: {
-      title: "Consulta crítica",
-      subtitle: "Estado de cuenta, equipos, tickets vigentes y avance en una sola vista"
+      title: "Posición Consolidada del Cliente",
+      subtitle: "Resumen situacional de la cuenta y estado consolidado de equipos en una sola vista"
     },
     batch: {
       title: "Batch de generación de tickets",
@@ -469,6 +469,13 @@
       savedState.secuenciaTicket = Math.max(Number(savedState.secuenciaTicket || 0), Number(seed.secuenciaTicket || 0));
       savedState.secuenciaCuentaMto = Math.max(Number(savedState.secuenciaCuentaMto || 0), Number(seed.secuenciaCuentaMto || 0));
       savedState.secuenciaPrrAccion = Math.max(Number(savedState.secuenciaPrrAccion || 0), prrMax + 1);
+    }
+
+    if (!savedState.SUP_CONSULTA_CRITICA_CLIENTE || !savedState.SUP_CONSULTA_CRITICA_CLIENTE.byKey || !savedState.SUP_CONSULTA_CRITICA_CLIENTE.watermark) {
+      if (typeof global.buildSupConsultaSnapshot === "function") {
+        savedState.SUP_CONSULTA_CRITICA_CLIENTE = global.buildSupConsultaSnapshot(savedState, "20261024");
+        changed = true;
+      }
     }
 
     return changed;
@@ -2399,341 +2406,640 @@
   }
 
   // ============================================================================
-  // Consulta crítica por último movimiento en BITACORA_MOV_CANAL
+  // Posición Consolidada del Cliente (SUP_CONSULTA_CRITICA_CLIENTE + delta del día)
   // ============================================================================
 
-  function searchCritical(params) {
-    var modo = params.modo || "documento";
-    var tipoDoc = String(params.tipo_doc || "01").trim();
-    var codCliente = String(params.cod_cliente || "").trim();
-    var nroSerie = String(params.nro_serie || "").trim().toUpperCase();
+  function hasUnresolvedActionFailureList(acciones) {
+    if (!Array.isArray(acciones) || acciones.length === 0) return false;
+    for (var i = 0; i < acciones.length; i++) {
+      if (acciones[i].estado_accion !== "F") continue;
+      var baseA = String(acciones[i].cod_accion || "").replace(/R\d*$/, "");
+      var prrA = parseInt(acciones[i].prr, 10) || 0;
+      var resolved = false;
+      for (var j = 0; j < acciones.length; j++) {
+        var baseB = String(acciones[j].cod_accion || "").replace(/R\d*$/, "");
+        var prrB = parseInt(acciones[j].prr, 10) || 0;
+        if (baseB === baseA && acciones[j].estado_accion === "R" && prrB > prrA) {
+          resolved = true;
+          break;
+        }
+      }
+      if (!resolved) return true;
+    }
+    return false;
+  }
 
-    if (currentSession && currentSession.role === "cliente") {
-      if (modo === "serie") {
-        if (!nroSerie) return { ok: false, error: "Ingresa un número de serie perteneciente a tu cuenta." };
-        if (!isClientOwnedAsset(state, currentSession.tipo_doc, currentSession.cod_cliente, nroSerie)) {
-          return { ok: false, error: "Acceso restringido: el número de serie " + nroSerie + " no pertenece a tu cuenta (" + currentSession.tipo_doc + "-" + currentSession.cod_cliente + ")." };
-        }
+  function resolveSupTicketPhaseAndState(srcState, ticket, cuenta, acciones, sensores, srv, fallbackFecha, canalEstado) {
+    var prot = srv ? getProtocolByCode(srcState, srv.cod_protocolo) : null;
+    var ultAcc = acciones && acciones.length ? acciones[acciones.length - 1] : null;
+    var ultSen = sensores && sensores.length ? sensores[sensores.length - 1] : null;
+    var closed = (ticket && ticket.estado_ticket === "E") || (cuenta && cuenta.estado_mto === "C");
+    var hasFail = !closed && (
+      hasUnresolvedActionFailureList(acciones) ||
+      (ultSen && ultSen.estado_lectura === "A") ||
+      !!(ticket && ticket.falla_adicional)
+    );
+
+    var faseEvt = 0;
+    var estOp = "R";
+    var fecEvt = fallbackFecha || "0";
+
+    if (closed) {
+      faseEvt = 6;
+      estOp = "C";
+      fecEvt = ultAcc ? String(ultAcc.fec_hora_fin).slice(0, 8) : ((cuenta && cuenta.fec_mto) || (ticket && ticket.fecha) || fecEvt);
+    } else if (hasFail) {
+      estOp = "F";
+      fecEvt = ultAcc ? String(ultAcc.fec_hora_fin).slice(0, 8) : ((cuenta && cuenta.fec_mto) || fecEvt);
+      if (ultAcc && prot && Array.isArray(prot.etapas)) {
+        var idxF = prot.etapas.findIndex(function (et) { return et.cod_accion === String(ultAcc.cod_accion).replace(/R\d*$/, ""); });
+        faseEvt = idxF >= 0 ? Math.min(5, idxF + 1) : 1;
       } else {
-        if (tipoDoc !== currentSession.tipo_doc || codCliente !== currentSession.cod_cliente) {
-          return { ok: false, error: "Acceso restringido: solo puedes consultar tu propia cuenta (" + currentSession.tipo_doc + "-" + currentSession.cod_cliente + ")." };
+        faseEvt = 1;
+      }
+    } else if (acciones && acciones.length > 0) {
+      estOp = "R";
+      fecEvt = String(ultAcc.fec_hora_fin).slice(0, 8) || fecEvt;
+      if (prot && Array.isArray(prot.etapas)) {
+        var idxE = prot.etapas.findIndex(function (et) { return et.cod_accion === String(ultAcc.cod_accion).replace(/R\d*$/, ""); });
+        faseEvt = idxE >= 0 ? Math.min(5, idxE + 1) : Math.min(5, acciones.length);
+      } else {
+        faseEvt = Math.min(5, acciones.length);
+      }
+    } else if (canalEstado === "V" || (ticket && ticket.estado_ticket === "V")) {
+      estOp = "V";
+      faseEvt = 0;
+    } else {
+      estOp = "R";
+      faseEvt = 0;
+    }
+
+    return { fec_evt: fecEvt || "0", fase_evt: faseEvt, estado_op: estOp, closed: closed };
+  }
+
+  function projectSupRecordWithDelta(srcState, baseRec, watermark, maxFechaYmd) {
+    var src = srcState || state;
+    var wm = watermark || { fec_corte: "20261024", max_corr_num: 0, max_prr_accion: 0, max_prr_monitoreo: 0, ticket_states: {} };
+    var wmTickets = wm.ticket_states || {};
+    var fecCorte = String(wm.fec_corte || "");
+    var maxCorr = Number(wm.max_corr_num || 0);
+    var maxPrrAcc = Number(wm.max_prr_accion || 0);
+    var maxPrrMon = Number(wm.max_prr_monitoreo || 0);
+
+    var rec = clone(baseRec);
+    var tipoDoc = rec.tipo_doc;
+    var codCliente = rec.cod_cliente;
+    var nextTicketStates = clone(wmTickets);
+    var ajustesAplicados = 0;
+    var movimientosClienteDia = [];
+
+    // Sincronizar activos vigentes en MAESTRA_ACTIVOS (sin perder los consolidados)
+    var actBySerie = {};
+    for (var ai = 0; ai < rec.activos.length; ai++) {
+      var ax = rec.activos[ai];
+      var ma = (src.MAESTRA_ACTIVOS || []).find(function (m) {
+        return m.estado !== "I" && String(m.nro_serie || "").toUpperCase() === String(ax.nro_serie || "").toUpperCase();
+      });
+      if (ma) ax.metrica_acum = Number(ma.metrica_acum || 0);
+      actBySerie[String(ax.nro_serie || "").toUpperCase()] = ax;
+    }
+    var cliAssetsNow = (src.MAESTRA_ACTIVOS || []).filter(function (a) {
+      return a.estado !== "I" && a.tipo_doc === tipoDoc && a.cod_cliente === codCliente;
+    });
+    for (var cai = 0; cai < cliAssetsNow.length; cai++) {
+      var ca = cliAssetsNow[cai];
+      var sKeyNow = String(ca.nro_serie || "").toUpperCase();
+      if (!actBySerie[sKeyNow]) {
+        var famObj = (src.CATALOGO_FAMILIAS || []).find(function (f) { return f.cod_familia === ca.cod_familia; });
+        var nuevoActSup = {
+          nro_serie: ca.nro_serie,
+          nom_familia: famObj ? famObj.nom_familia : ca.cod_familia,
+          metrica_acum: Number(ca.metrica_acum || 0),
+          fec_ult_mto: ca.fec_ult_mto || "0",
+          tot_mto_realiz: 0,
+          tot_mto_pend: 0,
+          tot_fallas_hist: 0,
+          cod_ticket_act: "0",
+          desc_serv_act: " ",
+          ult_fec_evt: "0",
+          ult_fase_evt: 0,
+          ult_estado_op: " ",
+          situacion_act: "O"
+        };
+        rec.activos.push(nuevoActSup);
+        actBySerie[sKeyNow] = nuevoActSup;
+        ajustesAplicados += 1;
+      }
+    }
+    rec.cant_activos = rec.activos.length;
+
+    // Construir ciclos cronológicos de BITACORA_MOV_CANAL
+    var movsValid = (src.BITACORA_MOV_CANAL || [])
+      .filter(function (m) {
+        if (!m || m.estado_trx === "L" || !m.cod_lote || !m.cod_ticket) return false;
+        if (maxFechaYmd && m.fec_mov && m.fec_mov > maxFechaYmd) return false;
+        return true;
+      })
+      .slice()
+      .sort(compareCanalMovements);
+
+    var openCycleByKey = {};
+    var seqByKey = {};
+    var cyclesAll = [];
+    for (var mi = 0; mi < movsValid.length; mi++) {
+      var mv = movsValid[mi];
+      var tKey = mv.cod_lote + "|" + mv.cod_ticket;
+      var corrNum = parseInt(mv.corr, 10) || 0;
+      var cy = openCycleByKey[tKey];
+      if (!cy || mv.estado_trx === "R") {
+        seqByKey[tKey] = (seqByKey[tKey] || 0) + 1;
+        cy = {
+          key: tKey,
+          cycle_key: tKey + "#" + seqByKey[tKey],
+          cod_lote: mv.cod_lote,
+          cod_ticket: mv.cod_ticket,
+          tipo_doc: mv.tipo_doc,
+          cod_cliente: mv.cod_cliente,
+          nro_serie: mv.nro_serie,
+          cod_serv: mv.cod_serv,
+          first_fec: mv.fec_mov || "",
+          last_fec: mv.fec_mov || "",
+          last_estado: mv.estado_trx,
+          mto_operac: mv.mto_operac !== null && mv.mto_operac !== undefined ? Number(mv.mto_operac) : 0,
+          movs: [mv],
+          has_post_wm_mov: (mv.fec_mov > fecCorte) || (mv.fec_mov === fecCorte && corrNum > maxCorr)
+        };
+        cyclesAll.push(cy);
+        openCycleByKey[tKey] = cy;
+      } else {
+        cy.last_fec = mv.fec_mov || cy.last_fec;
+        cy.last_estado = mv.estado_trx;
+        if (mv.mto_operac !== null && mv.mto_operac !== undefined) {
+          cy.mto_operac = Number(mv.mto_operac);
         }
+        cy.movs.push(mv);
+        if ((mv.fec_mov > fecCorte) || (mv.fec_mov === fecCorte && corrNum > maxCorr)) {
+          cy.has_post_wm_mov = true;
+        }
+        if (mv.estado_trx === "A") {
+          delete openCycleByKey[tKey];
+        }
+      }
+      if (mv.tipo_doc === tipoDoc && mv.cod_cliente === codCliente &&
+        ((mv.fec_mov > fecCorte) || (mv.fec_mov === fecCorte && corrNum > maxCorr))) {
+        movimientosClienteDia.push(mv);
       }
     }
 
-    // 1. Determinar primero el último movimiento de cada ticket entre TODOS los canales
-    var lastMovMap = getLastTicketMovementMap(state);
+    var activeEventByAsset = {};
+    var assetHadCancellation = {};
+    var activeCycleTicketKeys = {};
 
-    var cliente = null;
-    var activos = [];
+    function applyTicketDelta(stateKey, serieStr, currentMetrics, currentEvt, hadPostWmActivity) {
+      var prev = wmTickets[stateKey] || {
+        estado_corte: "NONE",
+        mto_incluido: 0,
+        pend_incluido: 0,
+        rlz_incluido: 0,
+        anu_incluido: 0,
+        fallas_incluido: 0
+      };
 
-    if (modo === "serie") {
-      if (!nroSerie) return { ok: false, error: "Ingresa un número de serie para consultar." };
-      var activoBase = state.MAESTRA_ACTIVOS.find(function (a) {
-        return a.nro_serie.toUpperCase() === nroSerie;
-      });
-      if (activoBase) {
-        cliente = state.MAESTRA_CLIENTES.find(function (c) {
-          return c.tipo_doc === activoBase.tipo_doc && c.cod_cliente === activoBase.cod_cliente;
-        }) || null;
-        activos = state.MAESTRA_ACTIVOS.filter(function (a) {
-          return a.tipo_doc === activoBase.tipo_doc && a.cod_cliente === activoBase.cod_cliente;
-        });
-      } else {
-        // Si la serie pertenece a un equipo nuevo sin registro previo en MAESTRA_ACTIVOS,
-        // localizar al cliente a partir del último movimiento vigente de esa serie en BITACORA_MOV_CANAL
-        var movSerieVigente = Object.keys(lastMovMap)
-          .map(function (k) { return lastMovMap[k]; })
-          .find(function (m) { return m.estado_trx !== "A" && String(m.nro_serie || "").toUpperCase() === nroSerie; });
-        if (movSerieVigente) {
-          cliente = state.MAESTRA_CLIENTES.find(function (c) {
-            return c.tipo_doc === movSerieVigente.tipo_doc && c.cod_cliente === movSerieVigente.cod_cliente;
-          }) || {
-            tipo_doc: movSerieVigente.tipo_doc,
-            cod_cliente: movSerieVigente.cod_cliente,
-            razon_nombre: "Cliente nuevo / sin ficha preconsolidada",
-            cat_cliente: "N",
-            monto_total_actual: 0,
-            nro_total_serv_solic: 0,
-            nro_total_serv_rlz: 0,
-            nro_total_serv_pend: 0,
-            nro_total_serv_anu: 0
-          };
+      var dRlz = currentMetrics.rlz - (prev.rlz_incluido || 0);
+      var dPend = currentMetrics.pend - (prev.pend_incluido || 0);
+      var dAnu = currentMetrics.anu - (prev.anu_incluido || 0);
+      var dMto = Number((currentMetrics.mto - (prev.mto_incluido || 0)).toFixed(2));
+      var dFallas = currentMetrics.fallas - (prev.fallas_incluido || 0);
+
+      var changed = (dRlz !== 0 || dPend !== 0 || dAnu !== 0 || dMto !== 0 || dFallas !== 0 || hadPostWmActivity || prev.estado_corte !== currentMetrics.estado_actual);
+      if (changed) {
+        ajustesAplicados += 1;
+        rec.nro_total_serv_rlz = Math.max(0, rec.nro_total_serv_rlz + dRlz);
+        rec.nro_total_serv_pend = Math.max(0, rec.nro_total_serv_pend + dPend);
+        rec.nro_total_serv_anu = Math.max(0, rec.nro_total_serv_anu + dAnu);
+        rec.monto_total = Number(Math.max(0, rec.monto_total + dMto).toFixed(2));
+
+        var actTarget = serieStr ? actBySerie[serieStr] : null;
+        if (actTarget) {
+          actTarget.tot_mto_realiz = Math.max(0, actTarget.tot_mto_realiz + dRlz);
+          actTarget.tot_mto_pend = Math.max(0, actTarget.tot_mto_pend + dPend);
+          actTarget.tot_fallas_hist = Math.max(0, actTarget.tot_fallas_hist + dFallas);
+          if (currentMetrics.closed && currentEvt && currentEvt.fec_evt && currentEvt.fec_evt !== "0") {
+            if (!actTarget.fec_ult_mto || actTarget.fec_ult_mto === "0" || currentEvt.fec_evt > actTarget.fec_ult_mto) {
+              actTarget.fec_ult_mto = currentEvt.fec_evt;
+            }
+          }
         }
       }
+
+      if (serieStr) {
+        if (currentMetrics.estado_actual === "A") {
+          assetHadCancellation[serieStr] = true;
+        } else if (currentEvt) {
+          if (!activeEventByAsset[serieStr]) activeEventByAsset[serieStr] = [];
+          activeEventByAsset[serieStr].push(currentEvt);
+        }
+      }
+
+      nextTicketStates[stateKey] = {
+        estado_corte: currentMetrics.estado_actual,
+        mto_incluido: currentMetrics.mto,
+        pend_incluido: currentMetrics.pend,
+        rlz_incluido: currentMetrics.rlz,
+        anu_incluido: currentMetrics.anu,
+        fallas_incluido: currentMetrics.fallas,
+        nro_serie: serieStr,
+        tipo_doc: tipoDoc,
+        cod_cliente: codCliente
+      };
+    }
+
+    // 1) Evaluar todos los ciclos de canal del cliente
+    for (var cyi = 0; cyi < cyclesAll.length; cyi++) {
+      var cyObj = cyclesAll[cyi];
+      if (cyObj.tipo_doc !== tipoDoc || cyObj.cod_cliente !== codCliente) continue;
+      if (cyObj.last_estado !== "A") {
+        activeCycleTicketKeys[cyObj.key] = true;
+      }
+
+      var serieUp = String(cyObj.nro_serie || "").toUpperCase();
+      var tkObj = (src.MAESTRA_TICKETS || []).find(function (t) {
+        return t.cod_lote === cyObj.cod_lote && t.cod_ticket === cyObj.cod_ticket;
+      }) || null;
+      var ctaObj = cyObj.last_estado !== "A" ? getCuentaByTicket(src, cyObj.cod_lote, cyObj.cod_ticket) : null;
+      if (ctaObj && ctaObj.estado_mto === "X") ctaObj = null;
+
+      var accList = ctaObj ? (src.BITACORA_ACCIONES_MTO || []).filter(function (a) {
+        if (a.cod_cta_mto !== ctaObj.cod_cta_mto) return false;
+        if (maxFechaYmd && String(a.fec_hora_fin || "").slice(0, 8) > maxFechaYmd) return false;
+        return true;
+      }) : [];
+      var senList = ctaObj ? (src.BITACORA_MONITOREO_SENSORES || []).filter(function (s) {
+        if (s.cod_cta_mto !== ctaObj.cod_cta_mto) return false;
+        if (maxFechaYmd && String(s.fec_hora_lect || "").slice(0, 8) > maxFechaYmd) return false;
+        return true;
+      }) : [];
+
+      var hasPostAcc = accList.some(function (a) {
+        var fA = String(a.fec_hora_fin || "").slice(0, 8);
+        return (parseInt(a.prr, 10) || 0) > maxPrrAcc || (fA && fA > fecCorte);
+      });
+      var hasPostSen = senList.some(function (s) {
+        var fS = String(s.fec_hora_lect || "").slice(0, 8);
+        return (parseInt(s.prr, 10) || 0) > maxPrrMon || (fS && fS > fecCorte);
+      });
+
+      var loteObj = (src.MAESTRA_LOTE_TICKETS || []).find(function (l) { return l.cod_lote === cyObj.cod_lote; });
+      var srvObj = getServiceByCode(src, loteObj ? loteObj.cod_serv : cyObj.cod_serv);
+      var descSrv = srvObj ? srvObj.desc_serv : " ";
+
+      var rlzC = 0;
+      var pendC = 0;
+      var anuC = 0;
+      var mtoC = 0;
+      var fallasC = 0;
+      var estadoActual = cyObj.last_estado;
+      var evtObj = null;
+      var isClosed = false;
+
+      if (cyObj.last_estado === "A") {
+        anuC = 1;
+      } else if (cyObj.last_estado === "R") {
+        pendC = 1;
+        evtObj = {
+          cod_ticket: cyObj.cod_ticket,
+          desc_serv: descSrv,
+          fec_evt: cyObj.last_fec || "0",
+          fase_evt: 0,
+          estado_op: "R",
+          active: true
+        };
+      } else if (cyObj.last_estado === "V") {
+        var repMto = ctaObj ? Number(ctaObj.mto_repuestos || 0) : 0;
+        mtoC = cyObj.mto_operac + repMto;
+        fallasC = accList.filter(function (a) { return a.estado_accion === "F"; }).length + (tkObj && tkObj.falla_adicional ? 1 : 0);
+        var resolved = resolveSupTicketPhaseAndState(src, tkObj, ctaObj, accList, senList, srvObj, cyObj.last_fec, "V");
+        isClosed = resolved.closed;
+        if (isClosed) {
+          rlzC = 1;
+          estadoActual = "E";
+        } else {
+          pendC = 1;
+        }
+        evtObj = {
+          cod_ticket: cyObj.cod_ticket,
+          desc_serv: descSrv,
+          fec_evt: resolved.fec_evt,
+          fase_evt: resolved.fase_evt,
+          estado_op: resolved.estado_op,
+          active: true
+        };
+      }
+
+      applyTicketDelta(
+        cyObj.cycle_key,
+        serieUp,
+        {
+          estado_actual: estadoActual,
+          rlz: rlzC,
+          pend: pendC,
+          anu: anuC,
+          mto: mtoC,
+          fallas: fallasC,
+          closed: isClosed
+        },
+        evtObj,
+        cyObj.has_post_wm_mov || hasPostAcc || hasPostSen
+      );
+    }
+
+    // 2) Evaluar cuentas semilla sin ciclo de canal (#0, ej. 1000000107 / 1000000109 y sus eventos/cierres del día)
+    for (var cti = 0; cti < (src.CUENTA_MANTENIMIENTO || []).length; cti++) {
+      var ctaS = src.CUENTA_MANTENIMIENTO[cti];
+      if (ctaS.estado_mto === "X") continue;
+      var sUp = String(ctaS.nro_serie || "").toUpperCase();
+      if (!actBySerie[sUp]) continue;
+      var tkKeyS = ctaS.cod_lote + "|" + ctaS.cod_ticket;
+      if (activeCycleTicketKeys[tkKeyS]) continue;
+
+      var tkS = (src.MAESTRA_TICKETS || []).find(function (t) {
+        return t.cod_lote === ctaS.cod_lote && t.cod_ticket === ctaS.cod_ticket;
+      }) || null;
+      var fecRefS = String(ctaS.fec_mto || (tkS ? tkS.fecha : "") || "");
+      if (maxFechaYmd && fecRefS && fecRefS > maxFechaYmd) continue;
+
+      var accS = (src.BITACORA_ACCIONES_MTO || []).filter(function (a) {
+        if (a.cod_cta_mto !== ctaS.cod_cta_mto) return false;
+        if (maxFechaYmd && String(a.fec_hora_fin || "").slice(0, 8) > maxFechaYmd) return false;
+        return true;
+      });
+      var senS = (src.BITACORA_MONITOREO_SENSORES || []).filter(function (s) {
+        if (s.cod_cta_mto !== ctaS.cod_cta_mto) return false;
+        if (maxFechaYmd && String(s.fec_hora_lect || "").slice(0, 8) > maxFechaYmd) return false;
+        return true;
+      });
+
+      var hasPostAccS = accS.some(function (a) {
+        var fA = String(a.fec_hora_fin || "").slice(0, 8);
+        return (parseInt(a.prr, 10) || 0) > maxPrrAcc || (fA && fA > fecCorte);
+      });
+      var hasPostSenS = senS.some(function (s) {
+        var fS = String(s.fec_hora_lect || "").slice(0, 8);
+        return (parseInt(s.prr, 10) || 0) > maxPrrMon || (fS && fS > fecCorte);
+      });
+
+      var stateKeyS = tkKeyS + "#0";
+      var prevS = wmTickets[stateKeyS];
+      if (!prevS && (!fecRefS || fecRefS <= fecCorte)) continue;
+
+      var loteS = (src.MAESTRA_LOTE_TICKETS || []).find(function (l) { return l.cod_lote === ctaS.cod_lote; });
+      var srvS = loteS ? getServiceByCode(src, loteS.cod_serv) : null;
+      var resS = resolveSupTicketPhaseAndState(src, tkS, ctaS, accS, senS, srvS, fecRefS, "V");
+      var mtoS = (srvS ? Number(srvS.tarifa || 0) : 0) + Number(ctaS.mto_repuestos || 0);
+      var fallasS = accS.filter(function (a) { return a.estado_accion === "F"; }).length + (tkS && tkS.falla_adicional ? 1 : 0);
+
+      applyTicketDelta(
+        stateKeyS,
+        sUp,
+        {
+          estado_actual: resS.closed ? "E" : "V",
+          rlz: resS.closed ? 1 : 0,
+          pend: resS.closed ? 0 : 1,
+          anu: 0,
+          mto: mtoS,
+          fallas: fallasS,
+          closed: resS.closed
+        },
+        {
+          cod_ticket: ctaS.cod_ticket,
+          desc_serv: srvS ? srvS.desc_serv : " ",
+          fec_evt: resS.fec_evt,
+          fase_evt: resS.fase_evt,
+          estado_op: resS.estado_op,
+          active: true
+        },
+        !prevS || hasPostAccS || hasPostSenS
+      );
+    }
+
+    // 3) Actualizar último evento / fase / situación de cada activo afectado y del cliente
+    for (var rx = 0; rx < rec.activos.length; rx++) {
+      var actFinal = rec.activos[rx];
+      var serKey = String(actFinal.nro_serie || "").toUpperCase();
+      var evList = activeEventByAsset[serKey] || [];
+      if (evList.length > 0) {
+        evList.sort(function (a, b) {
+          if (a.fec_evt !== b.fec_evt) return a.fec_evt < b.fec_evt ? 1 : -1;
+          return String(b.cod_ticket).localeCompare(String(a.cod_ticket));
+        });
+        var bestEvt = evList[0];
+        var shouldReplace = !actFinal.cod_ticket_act || actFinal.cod_ticket_act === "0" ||
+          assetHadCancellation[serKey] ||
+          bestEvt.fec_evt >= actFinal.ult_fec_evt;
+        if (shouldReplace) {
+          actFinal.cod_ticket_act = bestEvt.cod_ticket;
+          actFinal.desc_serv_act = bestEvt.desc_serv || " ";
+          actFinal.ult_fec_evt = bestEvt.fec_evt || "0";
+          actFinal.ult_fase_evt = bestEvt.fase_evt;
+          actFinal.ult_estado_op = bestEvt.estado_op;
+        }
+      } else if (assetHadCancellation[serKey]) {
+        actFinal.cod_ticket_act = "0";
+        actFinal.desc_serv_act = " ";
+        actFinal.ult_fec_evt = "0";
+        actFinal.ult_fase_evt = 0;
+        actFinal.ult_estado_op = " ";
+      }
+
+      actFinal.situacion_act = (
+        actFinal.ult_estado_op === "F" ||
+        actFinal.tot_mto_pend > 0 ||
+        actFinal.ult_estado_op === "R" ||
+        actFinal.ult_estado_op === "V"
+      ) ? "A" : "O";
+    }
+
+    rec.situacion_cli = (
+      rec.nro_total_serv_pend > 0 ||
+      rec.activos.some(function (ax2) { return ax2.situacion_act === "A"; })
+    ) ? "A" : "O";
+
+    return {
+      registro: rec,
+      nextTicketStates: nextTicketStates,
+      ajustes_dia_aplicados: ajustesAplicados,
+      movimientos_dia: movimientosClienteDia
+    };
+  }
+
+  function getConsolidatedClientPosition(params) {
+    var p = params || {};
+    var tipoDoc = String(p.tipo_doc || "01").trim();
+    var codCliente = String(p.cod_cliente || "").trim();
+
+    if (currentSession && currentSession.role === "cliente") {
+      if (p.cod_cliente !== undefined && (tipoDoc !== currentSession.tipo_doc || codCliente !== currentSession.cod_cliente)) {
+        return { ok: false, error: "Acceso restringido: solo puedes consultar la posición consolidada de tu propia cuenta." };
+      }
+      tipoDoc = currentSession.tipo_doc;
+      codCliente = currentSession.cod_cliente;
     } else {
       var docErr = validateDocument(tipoDoc, codCliente);
       if (docErr) return { ok: false, error: docErr };
-      cliente = state.MAESTRA_CLIENTES.find(function (c) {
-        return c.tipo_doc === tipoDoc && c.cod_cliente === codCliente;
-      }) || null;
-      activos = state.MAESTRA_ACTIVOS.filter(function (a) {
-        return a.tipo_doc === tipoDoc && a.cod_cliente === codCliente;
-      });
     }
 
-    // 2. Relacionar cada ticket con cliente y equipo vía BITACORA_MOV_CANAL (último movimiento)
-    //    y cruzar con MAESTRA_TICKETS por (cod_lote, cod_ticket) para horario y estado del turno.
-    var ticketsResueltos = [];
-    for (var ti = 0; ti < state.MAESTRA_TICKETS.length; ti++) {
-      var t = state.MAESTRA_TICKETS[ti];
-      if (t.estado_ticket !== "R" && t.estado_ticket !== "V" && t.estado_ticket !== "E") continue;
-      var comm = getTicketCommercialInfo(state, t.cod_lote, t.cod_ticket, lastMovMap);
-      if (!comm.activo) continue; // Si el último movimiento es 'A' (Anulado) o no está vigente, no aparece
-
-      ticketsResueltos.push({
-        ticket: t,
-        tipo_doc: comm.tipo_doc,
-        cod_cliente: comm.cod_cliente,
-        nro_serie: comm.nro_serie,
-        ultimo_mov: comm.ultimo_mov,
-        cuenta: comm.cuenta
-      });
+    var sup = state.SUP_CONSULTA_CRITICA_CLIENTE;
+    if (!sup || !sup.byKey) {
+      return { ok: false, error: "La tabla suplementaria SUP_CONSULTA_CRITICA_CLIENTE no está inicializada." };
     }
 
-    // 3. Filtrar por cliente (documento) o por serie después de resolver el último movimiento
-    var ticketsFiltrados = ticketsResueltos.filter(function (entry) {
-      if (modo === "serie") {
-        return String(entry.nro_serie || "").toUpperCase() === nroSerie;
-      }
-      return entry.tipo_doc === tipoDoc && entry.cod_cliente === codCliente;
-    });
+    var pk = typeof global.buildSupConsultaKey === "function"
+      ? global.buildSupConsultaKey(tipoDoc, codCliente)
+      : (String(tipoDoc).padStart(2, "0") + "|" + codCliente);
 
-    // Movimientos históricos del canal (auditoría del día por documento o serie)
-    var movimientosOnline = state.BITACORA_MOV_CANAL.filter(function (m) {
-      if (m.estado_trx === "L") return false;
-      if (modo === "serie") {
-        return String(m.nro_serie || "").toUpperCase() === nroSerie;
-      }
-      return m.tipo_doc === tipoDoc && m.cod_cliente === codCliente;
-    });
-
-    if (!cliente && activos.length === 0 && ticketsFiltrados.length === 0 && movimientosOnline.length === 0) {
-      return { ok: false, error: "No se encontraron registros para el criterio consultado." };
+    var baseRec = sup.byKey[pk];
+    if (!baseRec) {
+      return { ok: false, error: "No existe registro consolidado para el documento " + tipoDoc + "-" + codCliente + "." };
     }
 
-    var reglaPrev = state.CATALOGO_REGLAS.find(function (r) { return r.cod_regla === "RGL-PREV"; });
-    var motivosAlerta = [];
-
-    var activosDetalle = activos.map(function (a) {
-      var vencido = reglaPrev ? evaluateSensorRule(reglaPrev, a.metrica_acum).cumple : false;
-      if (vencido) {
-        motivosAlerta.push("Activo " + a.nro_serie + ": preventivo vencido (" + a.metrica_acum + " h >= " + reglaPrev.valor_umbral + " h).");
-      }
-      return {
-        activo: a,
-        preventivo_vencido: vencido
-      };
-    });
-
-    var ticketsDetalle = ticketsFiltrados.map(function (entry) {
-      var t = entry.ticket;
-      var lote = state.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === t.cod_lote; });
-      var srv = lote ? getServiceByCode(state, lote.cod_serv) : null;
-      var prot = srv ? getProtocolByCode(state, srv.cod_protocolo) : null;
-      var cuenta = entry.cuenta;
-      var totalEtapas = cuenta ? cuenta.tot_act_prog : (prot && prot.etapas ? prot.etapas.length : 0);
-
-      var acciones = cuenta
-        ? state.BITACORA_ACCIONES_MTO.filter(function (m) { return m.cod_cta_mto === cuenta.cod_cta_mto; })
-        : [];
-      var ultAccion = acciones.length ? acciones[acciones.length - 1] : null;
-      var cantCompletadas = cuenta ? cuenta.tot_act_realiz : 0;
-      var avancePct = totalEtapas > 0 ? Math.round((cantCompletadas / totalEtapas) * 100) : null;
-
-      var lecturas = cuenta
-        ? state.BITACORA_MONITOREO_SENSORES.filter(function (s) { return s.cod_cta_mto === cuenta.cod_cta_mto; })
-        : [];
-      var ultSensor = lecturas.length ? lecturas[lecturas.length - 1] : null;
-
-      if (ultSensor && ultSensor.estado_lectura === "A") {
-        motivosAlerta.push("Ticket " + t.cod_ticket + " (" + entry.nro_serie + "): última lectura de sensor en alerta (" + ultSensor.lectura_sensor + " " + ultSensor.unidad + " > " + ultSensor.valor_umbral + ").");
-      }
-      if (ultAccion && ultAccion.estado_accion === "F") {
-        motivosAlerta.push("Ticket " + t.cod_ticket + ": última acción " + ultAccion.cod_accion + " en estado Fallida (pendiente reproceso).");
-      }
-      if (t.falla_adicional) {
-        motivosAlerta.push("Ticket " + t.cod_ticket + ": falla adicional reportada («" + t.falla_adicional.descripcion + "»).");
-      }
-
-      var horaEstimada = t.hora_fin || "Pendiente validar";
-      if (srv && t.hora_inicio) {
-        horaEstimada = minutesToTime(timeToMinutes(t.hora_inicio) + srv.duracion_min);
-      }
-
-      return {
-        ticket: t,
-        tipo_doc: entry.tipo_doc,
-        cod_cliente: entry.cod_cliente,
-        nro_serie: entry.nro_serie,
-        ultimo_mov: entry.ultimo_mov,
-        cuenta: cuenta,
-        servicio: srv,
-        etapa_actual: ultAccion
-          ? (ultAccion.cod_transaccion + " · " + ultAccion.cod_accion + " (" + ultAccion.estado_accion + ")")
-          : (t.estado_ticket === "R" ? "Reservado (sin cuenta en taller)" : "En espera de inicio"),
-        ultimo_sensor: ultSensor,
-        avance_pct: avancePct,
-        etapas_texto: totalEtapas > 0 ? (cantCompletadas + " / " + totalEtapas + " etapas") : "Sin protocolo",
-        hora_estimada: horaEstimada
-      };
-    });
-
-    var ticketsVigentes = ticketsDetalle.filter(function (td) {
-      return td.ticket.estado_ticket === "R" || td.ticket.estado_ticket === "V";
-    });
-    var ticketsEjecutados = ticketsDetalle.filter(function (td) {
-      return td.ticket.estado_ticket === "E";
-    });
-
-    // 4. Proyección del día sobre acumulados preconsolidados (sin doble conteo ni mutar MAESTRA_CLIENTES)
-    function computeProjectedClientMetrics() {
-      var fecCorte = cliente && cliente.fec_ult_act ? String(cliente.fec_ult_act) : "";
-      var baseMonto = cliente ? Number(cliente.monto_total_actual || 0) : 0;
-      var baseSolic = cliente ? Number(cliente.nro_total_serv_solic || 0) : 0;
-      var baseRlz = cliente ? Number(cliente.nro_total_serv_rlz || 0) : 0;
-      var basePend = cliente ? Number(cliente.nro_total_serv_pend || 0) : 0;
-      var baseAnu = cliente ? Number(cliente.nro_total_serv_anu || 0) : 0;
-
-      var targetTipo = cliente ? cliente.tipo_doc : (modo === "documento" ? tipoDoc : "");
-      var targetCli = cliente ? cliente.cod_cliente : (modo === "documento" ? codCliente : "");
-
-      // Reconstruir ciclos cronológicos por ticket para que R -> V cuente 1 solicitud y R -> V -> A netee el pendiente/monto
-      var movsOrdenados = state.BITACORA_MOV_CANAL
-        .filter(function (m) { return m && m.estado_trx !== "L" && m.cod_lote && m.cod_ticket; })
-        .slice()
-        .sort(compareCanalMovements);
-
-      var openCycleByKey = {};
-      var cycles = [];
-      for (var mi = 0; mi < movsOrdenados.length; mi++) {
-        var mv = movsOrdenados[mi];
-        var tKey = mv.cod_lote + "|" + mv.cod_ticket;
-        var cy = openCycleByKey[tKey];
-        if (!cy || mv.estado_trx === "R") {
-          cy = {
-            key: tKey,
-            cod_lote: mv.cod_lote,
-            cod_ticket: mv.cod_ticket,
-            tipo_doc: mv.tipo_doc,
-            cod_cliente: mv.cod_cliente,
-            last_fec: mv.fec_mov || "",
-            last_estado: mv.estado_trx,
-            mto_operac: mv.mto_operac !== null ? Number(mv.mto_operac) : 0
-          };
-          cycles.push(cy);
-          openCycleByKey[tKey] = cy;
-        } else {
-          cy.last_fec = mv.fec_mov || cy.last_fec;
-          cy.last_estado = mv.estado_trx;
-          if (mv.mto_operac !== null && mv.mto_operac !== undefined) {
-            cy.mto_operac = Number(mv.mto_operac);
-          }
-          if (mv.estado_trx === "A") {
-            delete openCycleByKey[tKey];
-          }
-        }
-      }
-
-      var deltaSolic = 0;
-      var deltaRlz = 0;
-      var deltaPend = 0;
-      var deltaAnu = 0;
-      var deltaMonto = 0;
-      var seenSeedKeys = {};
-
-      for (var ci = 0; ci < cycles.length; ci++) {
-        var cItem = cycles[ci];
-        if (targetCli) {
-          if (cItem.tipo_doc !== targetTipo || cItem.cod_cliente !== targetCli) continue;
-        } else {
-          var matchesSerieCycle = ticketsDetalle.some(function (td) {
-            return (td.ticket.cod_lote + "|" + td.ticket.cod_ticket) === cItem.key;
-          });
-          if (!matchesSerieCycle) continue;
-        }
-        if (fecCorte && cItem.last_fec && cItem.last_fec <= fecCorte) continue;
-
-        seenSeedKeys[cItem.key] = true;
-        deltaSolic += 1;
-
-        var tkObj = state.MAESTRA_TICKETS.find(function (tk) {
-          return tk.cod_lote === cItem.cod_lote && tk.cod_ticket === cItem.cod_ticket;
-        });
-        var ctaObj = getCuentaByTicket(state, cItem.cod_lote, cItem.cod_ticket);
-        var repMto = ctaObj ? Number(ctaObj.mto_repuestos || 0) : 0;
-
-        if (cItem.last_estado === "A") {
-          deltaAnu += 1;
-        } else if (cItem.last_estado === "R") {
-          deltaPend += 1;
-        } else if (cItem.last_estado === "V") {
-          if (tkObj && tkObj.estado_ticket === "E") {
-            deltaRlz += 1;
-          } else {
-            deltaPend += 1;
-          }
-          deltaMonto += cItem.mto_operac + repMto;
-        }
-      }
-
-      // Incluir tickets semilla posteriores al corte sin movimientos en bitácora (ej. 1000000107 del día demo)
-      for (var si = 0; si < ticketsDetalle.length; si++) {
-        var td = ticketsDetalle[si];
-        var sKey = td.ticket.cod_lote + "|" + td.ticket.cod_ticket;
-        if (seenSeedKeys[sKey] || td.ultimo_mov) continue;
-        if (fecCorte && td.ticket.fecha && td.ticket.fecha <= fecCorte) continue;
-
-        deltaSolic += 1;
-        var sTarifa = td.servicio ? Number(td.servicio.tarifa || 0) : 0;
-        var sRep = td.cuenta ? Number(td.cuenta.mto_repuestos || 0) : 0;
-        if (td.ticket.estado_ticket === "E") {
-          deltaRlz += 1;
-          deltaMonto += sTarifa + sRep;
-        } else if (td.ticket.estado_ticket === "V") {
-          deltaPend += 1;
-          deltaMonto += sTarifa + sRep;
-        } else if (td.ticket.estado_ticket === "R") {
-          deltaPend += 1;
-        }
-      }
-
-      return {
-        fec_corte_base: fecCorte,
-        base_monto: baseMonto,
-        base_solic: baseSolic,
-        base_rlz: baseRlz,
-        base_pend: basePend,
-        base_anu: baseAnu,
-        delta_solic: deltaSolic,
-        delta_rlz: deltaRlz,
-        delta_pend: deltaPend,
-        delta_anu: deltaAnu,
-        delta_monto: Number(deltaMonto.toFixed(2)),
-        monto_proyectado: Number((baseMonto + deltaMonto).toFixed(2)),
-        solic_proyectado: baseSolic + deltaSolic,
-        rlz_proyectado: baseRlz + deltaRlz,
-        pend_proyectado: basePend + deltaPend,
-        anu_proyectado: baseAnu + deltaAnu
-      };
-    }
-
-    var acumuladosProyectados = computeProjectedClientMetrics();
+    var projected = projectSupRecordWithDelta(state, baseRec, sup.watermark, null);
+    var pos = projected.registro;
+    var totalSolic = Number(pos.nro_total_serv_rlz || 0) + Number(pos.nro_total_serv_pend || 0) + Number(pos.nro_total_serv_anu || 0);
 
     return {
       ok: true,
-      consulta: {
-        criterio: modo === "serie" ? ("Serie " + nroSerie) : ("Doc. " + tipoDoc + " - " + codCliente),
-        situacion: motivosAlerta.length > 0 ? "ALERTA" : "OK",
-        motivos_alerta: motivosAlerta,
-        cliente: cliente,
-        acumulados_proyectados: acumuladosProyectados,
-        activos: activosDetalle,
-        tickets_vigentes: ticketsVigentes,
-        tickets_ejecutados: ticketsEjecutados,
-        movimientos_online: movimientosOnline
-      }
+      consulta_indexada_pk: pk,
+      meta_fisica: sup.meta_fisica || global.SUP_CONSULTA_CRITICA_META || null,
+      posicion: pos,
+      total_solicitados: totalSolic,
+      ajustes_dia_aplicados: projected.ajustes_dia_aplicados,
+      movimientos_dia: projected.movimientos_dia
     };
+  }
+
+  function regenerateConsolidatedCutoff(params) {
+    var fecCorte = normalizeDateInput((params && params.fec_corte) || global.DEMO_META.fechaDemo);
+    if (!/^\d{8}$/.test(fecCorte)) {
+      return { ok: false, error: "Ingresa una fecha de corte válida en formato DD/MM/AAAA o YYYYMMDD." };
+    }
+
+    return commitTransaction(function (draft) {
+      if (!draft.SUP_CONSULTA_CRITICA_CLIENTE || !draft.SUP_CONSULTA_CRITICA_CLIENTE.byKey) {
+        draft.SUP_CONSULTA_CRITICA_CLIENTE = global.buildSupConsultaSnapshot(draft, fecCorte);
+      }
+
+      var prevSup = draft.SUP_CONSULTA_CRITICA_CLIENTE;
+      var prevWm = prevSup.watermark || { fec_corte: fecCorte, max_corr_num: 0, max_prr_accion: 0, max_prr_monitoreo: 0, ticket_states: {} };
+      var newByKey = {};
+      var newKeys = [];
+      var mergedTicketStates = clone(prevWm.ticket_states || {});
+
+      for (var ci = 0; ci < (draft.MAESTRA_CLIENTES || []).length; ci++) {
+        var cli = draft.MAESTRA_CLIENTES[ci];
+        var pk = typeof global.buildSupConsultaKey === "function"
+          ? global.buildSupConsultaKey(cli.tipo_doc, cli.cod_cliente)
+          : (String(cli.tipo_doc).padStart(2, "0") + "|" + cli.cod_cliente);
+
+        var baseRec = prevSup.byKey[pk];
+        var proj;
+        if (!baseRec) {
+          var coldSnap = global.buildSupConsultaSnapshot(draft, fecCorte);
+          baseRec = coldSnap.byKey[pk];
+          proj = {
+            registro: clone(baseRec),
+            nextTicketStates: coldSnap.watermark.ticket_states
+          };
+        } else {
+          proj = projectSupRecordWithDelta(draft, baseRec, prevWm, fecCorte);
+        }
+
+        var reg = proj.registro;
+        reg.fec_corte = fecCorte;
+        newByKey[pk] = reg;
+        newKeys.push(pk);
+
+        Object.keys(proj.nextTicketStates || {}).forEach(function (tkKey) {
+          mergedTicketStates[tkKey] = proj.nextTicketStates[tkKey];
+        });
+
+        // Sincronizar acumulados en MAESTRA_CLIENTES y MAESTRA_ACTIVOS al cierre nocturno
+        cli.monto_total = reg.monto_total;
+        cli.monto_total_actual = reg.monto_total;
+        cli.nro_total_serv_rlz = reg.nro_total_serv_rlz;
+        cli.nro_total_serv_pend = reg.nro_total_serv_pend;
+        cli.nro_total_serv_anu = reg.nro_total_serv_anu;
+        cli.nro_total_serv_solic = reg.nro_total_serv_rlz + reg.nro_total_serv_pend + reg.nro_total_serv_anu;
+        cli.fec_ult_act = fecCorte;
+
+        for (var ai = 0; ai < reg.activos.length; ai++) {
+          var ax = reg.activos[ai];
+          var ma = (draft.MAESTRA_ACTIVOS || []).find(function (m) {
+            return String(m.nro_serie || "").toUpperCase() === String(ax.nro_serie || "").toUpperCase();
+          });
+          if (ma) {
+            ma.tot_mto_realiz = ax.tot_mto_realiz;
+            ma.tot_mto_pend = ax.tot_mto_pend;
+            ma.tot_fallas_hist = ax.tot_fallas_hist;
+            if (ax.fec_ult_mto && ax.fec_ult_mto !== "0") ma.fec_ult_mto = ax.fec_ult_mto;
+          }
+        }
+      }
+
+      var maxCorrAll = Number(prevWm.max_corr_num || 0);
+      for (var mi = 0; mi < (draft.BITACORA_MOV_CANAL || []).length; mi++) {
+        var mv = draft.BITACORA_MOV_CANAL[mi];
+        if (mv && mv.estado_trx !== "L" && (!mv.fec_mov || mv.fec_mov <= fecCorte)) {
+          maxCorrAll = Math.max(maxCorrAll, parseInt(mv.corr, 10) || 0);
+        }
+      }
+      var maxPrrAccAll = Number(prevWm.max_prr_accion || 0);
+      for (var aki = 0; aki < (draft.BITACORA_ACCIONES_MTO || []).length; aki++) {
+        var ac = draft.BITACORA_ACCIONES_MTO[aki];
+        var fAc = String(ac.fec_hora_fin || "").slice(0, 8);
+        if (!fAc || fAc <= fecCorte) maxPrrAccAll = Math.max(maxPrrAccAll, parseInt(ac.prr, 10) || 0);
+      }
+      var maxPrrMonAll = Number(prevWm.max_prr_monitoreo || 0);
+      for (var sni = 0; sni < (draft.BITACORA_MONITOREO_SENSORES || []).length; sni++) {
+        var sn = draft.BITACORA_MONITOREO_SENSORES[sni];
+        var fSn = String(sn.fec_hora_lect || "").slice(0, 8);
+        if (!fSn || fSn <= fecCorte) maxPrrMonAll = Math.max(maxPrrMonAll, parseInt(sn.prr, 10) || 0);
+      }
+
+      draft.SUP_CONSULTA_CRITICA_CLIENTE = {
+        fec_corte: fecCorte,
+        meta_fisica: prevSup.meta_fisica || global.SUP_CONSULTA_CRITICA_META,
+        watermark: {
+          fec_corte: fecCorte,
+          max_corr_num: maxCorrAll,
+          max_prr_accion: maxPrrAccAll,
+          max_prr_monitoreo: maxPrrMonAll,
+          ticket_states: mergedTicketStates
+        },
+        keys: newKeys,
+        byKey: newByKey
+      };
+
+      draft.ultimoCambioLive = {
+        cod_lote: "LOAD",
+        cod_ticket: fecCorte,
+        evento: "Corte nocturno LOAD (" + formatDateDisplay(fecCorte) + ")"
+      };
+
+      return { ok: true, fec_corte: fecCorte, total_clientes: newKeys.length };
+    });
+  }
+
+  function searchCritical(params) {
+    var p = params || {};
+    if (!p.modo || p.modo === "documento") {
+      var resPos = getConsolidatedClientPosition(p);
+      if (!resPos.ok) return resPos;
+      return {
+        ok: true,
+        consulta: resPos
+      };
+    }
+    return { ok: false, error: "La consulta consolidada se realiza por clave primaria (tipo y número de documento)." };
   }
 
   // ============================================================================
@@ -2845,7 +3151,7 @@
       } else if (!iniciadoTaller) {
         grupo = "pagados";
         esperaIngreso = true;
-        estadoDetalle = "Pagado · pendiente de ingreso a taller";
+        estadoDetalle = "Pendiente de ingreso a taller";
       } else {
         grupo = "proceso";
         estadoDetalle = "En proceso (" + realizadas + "/" + totalEtapas + " etapas)";
@@ -2976,7 +3282,7 @@
     if (estadoTicket === "R") return "Reservado · pendiente de pago";
     if (estadoTicket === "E") return "Ejecutado";
     if (estadoTicket === "V") {
-      return esperaIngreso ? "Pagado · pendiente de ingreso a taller" : "En proceso";
+      return esperaIngreso ? "Pendiente de ingreso a taller" : "En proceso";
     }
     return String(estadoTicket || "—");
   }
@@ -3879,6 +4185,46 @@
           );
         }).join("") +
         '</tbody></table></div>';
+    } else if (liveTab === "sup_consulta") {
+      var sup = state.SUP_CONSULTA_CRITICA_CLIENTE || { fec_corte: "—", keys: [], byKey: {} };
+      var meta = sup.meta_fisica || global.SUP_CONSULTA_CRITICA_META || {};
+      var supKeys = Array.isArray(sup.keys) ? sup.keys : Object.keys(sup.byKey || {});
+      liveContent =
+        '<div class="callout callout-info" style="margin-bottom:10px">' +
+        '<div><strong>Diseño físico documentado:</strong> ' + esc(meta.organizacion || "Indexada longitud variable") +
+        ' · Clave primaria <span class="mono">' + esc(meta.clave_primaria || "PK(tipo_doc, cod_cliente)") + '</span> en posición <span class="mono">' + esc(meta.clave_posicion || "(13, 0)") + '</span></div>' +
+        '<div class="subtle" style="margin-top:4px">' +
+        'Longitud registro: <span class="mono">' + esc(meta.formula_rl || "RL = 47 + (N x 124) B") + '</span>' +
+        ' · IC: <span class="mono">' + (meta.intervalo_control_bytes || 1024) + ' B</span>' +
+        ' · ESPLIB: <span class="mono">0 % (IC) / 0 % (AC)</span>' +
+        ' · Último corte LOAD: <span class="mono">' + esc(formatDateDisplay(sup.fec_corte)) + '</span>' +
+        '</div>' +
+        '</div>' +
+        '<div class="btn-row" style="margin-bottom:10px">' +
+        '<button type="button" id="btn-regenerar-corte-sup" class="btn btn-primary btn-sm">Regenerar corte nocturno (LOAD)</button>' +
+        '</div>' +
+        '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
+        '<th>PK (tipo_doc|cod_cliente)</th><th>cat</th><th>estado</th><th>situacion_cli</th><th>fec_corte</th><th class="num">monto_total</th><th class="num">rlz / pend / anu</th><th class="num">cant_activos</th><th class="num">RL (B)</th>' +
+        '</tr></thead><tbody>' +
+        supKeys.map(function (k) {
+          var rec = sup.byKey[k];
+          if (!rec) return "";
+          var rlBytes = 47 + (Number(rec.cant_activos || 0) * 124);
+          return (
+            '<tr>' +
+            '<td class="mono strong">' + esc(rec.tipo_doc + "-" + rec.cod_cliente) + '</td>' +
+            '<td class="mono">' + esc(rec.cat_cliente) + '</td>' +
+            '<td class="mono">' + esc(rec.estado_cli) + '</td>' +
+            '<td><span class="badge ' + (rec.situacion_cli === "A" ? "badge-danger" : "badge-ok") + '">' + (rec.situacion_cli === "A" ? "A · ALERTA" : "O · OK") + '</span></td>' +
+            '<td class="mono">' + esc(rec.fec_corte) + '</td>' +
+            '<td class="num">' + esc(formatMoney(rec.monto_total)) + '</td>' +
+            '<td class="num mono">' + rec.nro_total_serv_rlz + ' / ' + rec.nro_total_serv_pend + ' / ' + rec.nro_total_serv_anu + '</td>' +
+            '<td class="num mono">' + rec.cant_activos + '</td>' +
+            '<td class="num mono">' + rlBytes + ' B</td>' +
+            '</tr>'
+          );
+        }).join("") +
+        '</tbody></table></div>';
     } else {
       var bitFiltrada = state.BITACORA_MOV_CANAL.filter(function (m) {
         return m.cod_canal === WEB_CANAL_CODE || m.estado_trx !== "L";
@@ -4289,7 +4635,7 @@
             var srvTk = loteTk ? getServiceByCode(state, loteTk.cod_serv) : null;
             var ctaTk = comm.cuenta;
             var esperaIngTk = t.estado_ticket === "V" && !hasWorkshopActivity(state, ctaTk);
-            var badgeStCls = t.estado_ticket === "R" ? "badge-warn" : (esperaIngTk ? "badge-ok" : "badge-info");
+            var badgeStCls = t.estado_ticket === "R" ? "badge-warn" : "badge-info";
             var recLookup = t.estado_ticket === "V" ? getPaymentReceipt({ cod_lote: t.cod_lote, cod_ticket: t.cod_ticket }) : { ok: false };
             var accionesBtnsHtml = t.estado_ticket === "R"
               ? '<button type="button" class="btn btn-primary btn-sm btn-iniciar-pago" data-ticket="' + esc(t.cod_ticket) + '">Pagar</button>' +
@@ -4909,7 +5255,7 @@
           '</tr></thead><tbody>' +
           filtrados.map(function (svc) {
             var tk = svc.ticket;
-            var badgeCls = (tk.estado_ticket === "E" || svc.esperaIngreso)
+            var badgeCls = tk.estado_ticket === "E"
               ? "badge-ok"
               : tk.estado_ticket === "R"
                 ? "badge-warn"
@@ -4993,6 +5339,7 @@
       '<button type="button" class="tab-btn ' + (vv.liveTab === "tickets" ? "active" : "") + '" data-livetab="tickets">Tickets</button>' +
       '<button type="button" class="tab-btn ' + (vv.liveTab === "movimientos" ? "active" : "") + '" data-livetab="movimientos">Bitácora de movimientos</button>' +
       '<button type="button" class="tab-btn ' + (vv.liveTab === "cuentas" ? "active" : "") + '" data-livetab="cuentas">CUENTA_MANTENIMIENTO</button>' +
+      '<button type="button" class="tab-btn ' + (vv.liveTab === "sup_consulta" ? "active" : "") + '" data-livetab="sup_consulta">SUP_CONSULTA_CRITICA_CLIENTE</button>' +
       '</div>' +
       renderLiveTablesHtml(vv.liveTab) +
       '</div></div>';
@@ -5002,6 +5349,16 @@
       liveTabs[l].onclick = function () {
         ui.visorVivo.liveTab = this.getAttribute("data-livetab");
         renderVisorVivo();
+      };
+    }
+
+    var btnRegenSup = document.getElementById("btn-regenerar-corte-sup");
+    if (btnRegenSup) {
+      btnRegenSup.onclick = function () {
+        var resLoad = regenerateConsolidatedCutoff({ fec_corte: global.DEMO_META.fechaDemo });
+        if (!resLoad.ok) showToast(resLoad.error, "danger");
+        else showToast("Corte nocturno regenerado mediante LOAD al " + formatDateDisplay(resLoad.fec_corte) + " (" + resLoad.total_clientes + " clientes).", "ok");
+        renderAll();
       };
     }
   }
@@ -5396,230 +5753,193 @@
     }
   }
 
-  // --- 5. Consulta crítica (siempre sincronizada con el estado actual; sin bitácora técnica para Cliente) ---
+  // --- 5. Posición Consolidada del Cliente (dos bloques fijos, 1 lectura indexada + delta del día) ---
+  function formatDocTypeLabel(tipoDoc) {
+    if (tipoDoc === "01") return "DNI";
+    if (tipoDoc === "06") return "RUC";
+    if (tipoDoc === "04") return "Carné de extranjería";
+    return String(tipoDoc || "Doc.");
+  }
+
+  function formatSupLastEventAndPhase(act) {
+    if (!act) return "Sin actividad";
+    var hasDate = act.ult_fec_evt && String(act.ult_fec_evt) !== "0";
+    var datePart = hasDate ? formatDateDisplay(act.ult_fec_evt) : "";
+    var st = String(act.ult_estado_op || " ");
+    var fase = Number(act.ult_fase_evt || 0);
+
+    var detail = "Sin actividad";
+    if (st === "C" || fase === 6) {
+      detail = "Fase 6 · Cerrado";
+    } else if (st === "F") {
+      detail = fase > 0 ? ("Fase " + fase + " · Falla en taller") : "Falla detectada";
+    } else if (st === "V") {
+      detail = "Venta · Pagado (pendiente de ingreso)";
+    } else if (st === "R") {
+      detail = fase > 0 ? ("Fase " + fase + " · En curso") : "Venta · Reservado";
+    }
+    return datePart ? (datePart + " · " + detail) : detail;
+  }
+
   function renderConsulta() {
     var body = document.getElementById("consulta-body");
     if (!body) return;
     var cs = ui.consulta;
     var isCliente = !!(currentSession && currentSession.role === "cliente");
+
     if (isCliente) {
+      cs.modo = "documento";
       cs.tipo_doc = currentSession.tipo_doc;
       cs.cod_cliente = currentSession.cod_cliente;
-      if (!cs.criterioActivo || cs.criterioActivo.modo !== "serie") {
-        cs.criterioActivo = {
-          modo: "documento",
-          tipo_doc: currentSession.tipo_doc,
-          cod_cliente: currentSession.cod_cliente,
-          nro_serie: cs.nro_serie
-        };
-      }
+      cs.criterioActivo = {
+        modo: "documento",
+        tipo_doc: currentSession.tipo_doc,
+        cod_cliente: currentSession.cod_cliente
+      };
     }
 
     var liveError = "";
-    if (cs.criterioActivo) {
-      var liveRes = searchCritical(cs.criterioActivo);
-      if (liveRes.ok) {
-        cs.resultado = liveRes.consulta;
+    var resPos = null;
+    if (isCliente || (cs.criterioActivo && cs.criterioActivo.cod_cliente)) {
+      var targetTipo = isCliente ? currentSession.tipo_doc : cs.criterioActivo.tipo_doc;
+      var targetCli = isCliente ? currentSession.cod_cliente : cs.criterioActivo.cod_cliente;
+      var qRes = getConsolidatedClientPosition({ tipo_doc: targetTipo, cod_cliente: targetCli });
+      if (qRes.ok) {
+        resPos = qRes;
+        cs.resultado = qRes;
       } else {
         cs.resultado = null;
-        liveError = liveRes.error || "";
+        liveError = qRes.error || "";
       }
     }
 
-    var resHtml = liveError
-      ? '<div class="callout callout-danger" id="cs-error-banner">' + esc(liveError) + '</div>'
-      : "";
-    if (cs.resultado) {
-      var r = cs.resultado;
-      var sitClass = r.situacion === "OK" ? "callout-ok" : "callout-danger";
-      var sitBadge = r.situacion === "OK" ? "badge-ok" : "badge-danger";
+    var posHtml = "";
+    if (liveError) {
+      posHtml = '<div class="callout callout-danger" id="cs-error-banner">' + esc(liveError) + '</div>';
+    } else if (resPos && resPos.posicion) {
+      var pos = resPos.posicion;
+      var totalSolic = Number(resPos.total_solicitados || 0);
+      var isCliAlert = pos.situacion_cli === "A";
+      var catTxt = pos.cat_cliente === "F" ? "Fiel (F)" : "Nuevo (N)";
+      var estTxt = pos.estado_cli === "A" ? "Activo (A)" : "Inactivo (I)";
+      var corteTxt = "Información consolidada al " + formatDateDisplay(pos.fec_corte) + " (corte nocturno)" +
+        (resPos.ajustes_dia_aplicados > 0
+          ? (" · actualizado en línea con " + resPos.ajustes_dia_aplicados + " ajuste(s) del día")
+          : "");
 
-      var ap = r.acumulados_proyectados;
-      var clienteBlock = r.cliente
-        ? '<div class="kv-grid">' +
-          '<div class="kv-item"><span class="kv-label">Cliente / Documento</span><span class="kv-val">' + esc(r.cliente.razon_nombre) + ' (<span class="mono">' + esc(r.cliente.tipo_doc + "-" + r.cliente.cod_cliente) + '</span>)</span></div>' +
-          '<div class="kv-item"><span class="kv-label">Categoría</span><span class="kv-val mono strong">' + esc(r.cliente.cat_cliente) + '</span></div>' +
-          '<div class="kv-item"><span class="kv-label">Monto acumulado proyectado</span><span class="kv-val mono strong">' + esc(formatMoney(ap.monto_proyectado)) + '</span><span class="subtle">Base cierre ' + esc(formatDateDisplay(ap.fec_corte_base)) + ': ' + esc(formatMoney(ap.base_monto)) + '</span></div>' +
-          '<div class="kv-item"><span class="kv-label">Servicios proyectados (solic / rlz / pend / anu)</span><span class="kv-val mono strong">' + ap.solic_proyectado + ' / ' + ap.rlz_proyectado + ' / ' + ap.pend_proyectado + ' / ' + ap.anu_proyectado + '</span></div>' +
-          '</div>'
-        : '<div class="kv-grid">' +
-          '<div class="kv-item"><span class="kv-label">Cliente</span><span class="kv-val">Sin ficha preconsolidada en MAESTRA_CLIENTES</span></div>' +
-          '<div class="kv-item"><span class="kv-label">Servicios (monto / solic / pend / anu)</span><span class="kv-val mono">' + esc(formatMoney(ap.monto_proyectado)) + ' · ' + ap.solic_proyectado + ' / ' + ap.pend_proyectado + ' / ' + ap.anu_proyectado + '</span></div>' +
-          '</div>';
+      var resumenCard =
+        '<div class="card" id="posicion-resumen-card">' +
+        '<div class="card-header">' +
+        '<h3 class="card-title">Resumen situacional de la cuenta</h3>' +
+        '<span class="badge ' + (isCliAlert ? "badge-danger" : "badge-ok") + '" id="posicion-semaforo-global">' + (isCliAlert ? "ALERTA" : "OK") + '</span>' +
+        '</div>' +
+        '<div class="card-body">' +
+        '<div class="callout ' + (isCliAlert ? "callout-danger" : "callout-ok") + '" style="margin-bottom:12px">' +
+        '<div class="btn-row" style="justify-content:space-between;flex-wrap:wrap">' +
+        '<div><strong>Semáforo global:</strong> <span class="badge ' + (isCliAlert ? "badge-danger" : "badge-ok") + '">' + (isCliAlert ? "ALERTA" : "OK") + '</span> · <strong>' + esc(formatDocTypeLabel(pos.tipo_doc) + " " + pos.cod_cliente) + '</strong> · Categoría: ' + esc(catTxt) + ' · Estado: ' + esc(estTxt) + '</div>' +
+        '<div class="subtle" id="posicion-fecha-corte">' + esc(corteTxt) + '</div>' +
+        '</div>' +
+        '</div>' +
+        '<div class="stat-grid">' +
+        '<div class="stat-box"><div class="stat-label">Monto acumulado</div><div class="stat-value mono">' + esc(formatMoney(pos.monto_total)) + '</div></div>' +
+        '<div class="stat-box"><div class="stat-label">Servicios realizados</div><div class="stat-value mono">' + pos.nro_total_serv_rlz + '</div></div>' +
+        '<div class="stat-box"><div class="stat-label">Servicios pendientes</div><div class="stat-value mono">' + pos.nro_total_serv_pend + '</div></div>' +
+        '<div class="stat-box"><div class="stat-label">Servicios anulados</div><div class="stat-value mono">' + pos.nro_total_serv_anu + '</div></div>' +
+        '<div class="stat-box"><div class="stat-label">Total solicitados</div><div class="stat-value mono">' + totalSolic + '</div></div>' +
+        '</div>' +
+        '</div></div>';
 
-      var activosBlock = r.activos.length === 0
-        ? '<div class="empty-state">Sin equipos registrados.</div>'
-        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>' + (isCliente ? 'Número de serie' : 'nro_serie') + '</th><th>' + (isCliente ? 'Categoría' : 'familia') + '</th><th class="num">' + (isCliente ? 'Uso acumulado' : 'metrica_acum') + '</th><th>Último mantenimiento</th><th>Condición preventiva</th></tr></thead><tbody>' +
-          r.activos.map(function (item) {
-            var a = item.activo;
-            return (
-              '<tr>' +
-              '<td class="mono strong">' + esc(a.nro_serie) + '</td>' +
-              '<td>' + esc(isCliente ? getFamilyName(state, a.cod_familia) : a.cod_familia) + '</td>' +
-              '<td class="num strong">' + a.metrica_acum + ' ' + esc(a.unidad_metrica) + '</td>' +
-              '<td class="mono">' + esc(formatDateDisplay(a.fec_ult_mto)) + '</td>' +
-              '<td>' + (item.preventivo_vencido ? '<span class="badge badge-danger">Preventivo vencido</span>' : '<span class="badge badge-ok">Vigente</span>') + '</td>' +
-              '</tr>'
-            );
-          }).join("") +
-          '</tbody></table></div>';
-
-      function renderTicketsTable(lista, emptyMsg) {
-        if (lista.length === 0) return '<div class="empty-state">' + esc(emptyMsg) + '</div>';
-        return '<div class="table-wrap"><table class="compact-table"><thead><tr><th>' + (isCliente ? 'Ticket' : 'cod_ticket') + '</th><th>' + (isCliente ? 'Servicio' : 'lote / serv') + '</th><th>' + (isCliente ? 'Fecha y horario' : 'fecha / horario') + '</th><th>Hora estimada</th><th>' + (isCliente ? 'Número de serie' : 'serie') + '</th><th>' + (isCliente ? 'Estado del servicio' : 'estado / cuenta') + '</th>' +
-          (isCliente ? '' : '<th>último movimiento</th>') +
-          '<th>' + (isCliente ? 'Etapa actual / Avance' : 'etapa / avance') + '</th><th>' + (isCliente ? 'Control técnico' : 'último sensor') + '</th></tr></thead><tbody>' +
-          lista.map(function (td) {
-            var tk = td.ticket;
-            var senTxt = td.ultimo_sensor
-              ? '<span class="badge ' + (td.ultimo_sensor.estado_lectura === "N" ? "badge-ok" : "badge-danger") + '">' + esc(isCliente ? (td.ultimo_sensor.estado_lectura === "N" ? "Normal" : "Alerta") : td.ultimo_sensor.estado_lectura) + ' · ' + Number(td.ultimo_sensor.lectura_sensor).toFixed(2) + ' ' + esc(td.ultimo_sensor.unidad) + '</span>'
-              : '<span class="subtle">Sin lecturas</span>';
-            var ctaTxt = td.cuenta ? ("Cta " + td.cuenta.cod_cta_mto + " (" + td.cuenta.estado_mto + ")") : "";
-            var movTxt = td.ultimo_mov ? (td.ultimo_mov.corr + " (" + formatMovementStateLabel(td.ultimo_mov.estado_trx) + ")") : "Histórico semilla";
-            var esperaIngTd = tk.estado_ticket === "V" && !hasWorkshopActivity(state, td.cuenta);
-            var estadoBadgeTxt = isCliente ? formatClientTicketStatus(tk.estado_ticket, esperaIngTd) : tk.estado_ticket;
-            var etapaTxt = isCliente ? formatClientStageSummary(td) : td.etapa_actual;
-            return (
-              '<tr>' +
-              '<td class="mono strong">' + esc(tk.cod_ticket) + '</td>' +
-              '<td>' + esc(isCliente ? (td.servicio ? td.servicio.desc_serv : "—") : (tk.cod_lote + " · " + (td.servicio ? td.servicio.cod_serv : ""))) + '</td>' +
-              '<td class="mono">' + esc(formatDateDisplay(tk.fecha)) + ' ' + formatHourRangeDisplay(tk.hora_inicio, tk.hora_fin) + '</td>' +
-              '<td class="mono strong">' + esc(formatTimeDisplay(td.hora_estimada)) + '</td>' +
-              '<td class="mono">' + esc(td.nro_serie || "—") + '</td>' +
-              '<td><span class="badge ' + (tk.estado_ticket === "R" ? "badge-warn" : (tk.estado_ticket === "E" || esperaIngTd) ? "badge-ok" : "badge-info") + '">' + esc(estadoBadgeTxt) + '</span>' + (isCliente ? '' : '<div class="subtle mono">' + esc(ctaTxt) + '</div>') + '</td>' +
-              (isCliente ? '' : '<td class="mono">' + esc(movTxt) + '</td>') +
-              '<td>' + esc(etapaTxt) + '<div class="subtle">' + esc(td.etapas_texto) + (td.avance_pct !== null ? ' (' + td.avance_pct + '%)' : '') + '</div></td>' +
-              '<td>' + senTxt + '</td>' +
-              '</tr>'
-            );
-          }).join("") +
-          '</tbody></table></div>';
-      }
-
-      var ticketsBlock = renderTicketsTable(r.tickets_vigentes, isCliente ? "No hay servicios reservados, pagados o en proceso para esta consulta." : "No hay servicios reservados o en proceso para esta consulta.");
-      var ejecutadosBlock = (r.tickets_ejecutados && r.tickets_ejecutados.length > 0)
-        ? '<div class="card"><div class="card-header"><h3 class="card-title">' + (isCliente ? 'Servicios ejecutados' : 'Tickets ejecutados (E)') + '</h3></div><div class="card-body">' +
-          renderTicketsTable(r.tickets_ejecutados, "") + '</div></div>'
-        : '';
-
-      var movCardHtml = "";
-      if (!isCliente) {
-        var movBlock = r.movimientos_online.length === 0
-          ? '<div class="subtle">Sin movimientos online del día registrados para este criterio.</div>'
-          : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>correlativo</th><th>estado</th><th>cod_ticket</th><th>nro_serie</th><th class="num">mto_operac</th><th>fecha / hora</th></tr></thead><tbody>' +
-            r.movimientos_online.map(function (m) {
-              var movBadgeCls = m.estado_trx === "V" ? "badge-ok" : m.estado_trx === "R" ? "badge-warn" : m.estado_trx === "A" ? "badge-danger" : "badge-info";
-              return '<tr><td class="mono strong">' + esc(m.corr) + '</td><td><span class="badge ' + movBadgeCls + '">' + esc(formatMovementStateLabel(m.estado_trx)) + '</span></td><td class="mono">' + esc(m.cod_ticket) + '</td><td class="mono">' + esc(m.nro_serie) + '</td><td class="num">' + esc(formatMoney(m.mto_operac)) + '</td><td class="mono">' + esc(formatDateDisplay(m.fec_mov) + " " + formatTimeDisplay(m.hor_mov)) + '</td></tr>';
+      var equiposCard =
+        '<div class="card" id="posicion-equipos-card">' +
+        '<div class="card-header">' +
+        '<h3 class="card-title">Equipos registrados y estado consolidado</h3>' +
+        '<span class="counter-chip">Equipos: <strong class="mono">' + pos.cant_activos + '</strong></span>' +
+        '</div>' +
+        '<div class="card-body">' +
+        (pos.activos.length === 0
+          ? '<div class="empty-state">No hay equipos registrados en esta cuenta.</div>'
+          : '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
+            '<th>Número de serie</th>' +
+            '<th>Familia</th>' +
+            '<th class="num">Uso acumulado</th>' +
+            '<th>Último mantenimiento</th>' +
+            '<th class="num">Realizados / Pendientes</th>' +
+            '<th class="num">Fallas históricas</th>' +
+            '<th>Último / Ticket vigente</th>' +
+            '<th>Servicio asociado</th>' +
+            '<th>Último evento y fase</th>' +
+            '<th>Situación</th>' +
+            '</tr></thead><tbody>' +
+            pos.activos.map(function (act) {
+              var isActAlert = act.situacion_act === "A";
+              var ticketTxt = act.cod_ticket_act && String(act.cod_ticket_act) !== "0" ? act.cod_ticket_act : "Sin ticket";
+              var servTxt = act.desc_serv_act && String(act.desc_serv_act).trim() ? act.desc_serv_act : "Sin servicio";
+              var ultMtoTxt = act.fec_ult_mto && String(act.fec_ult_mto) !== "0" ? formatDateDisplay(act.fec_ult_mto) : "Sin registro";
+              var usoTxt = Number(act.metrica_acum || 0).toLocaleString("en-US");
+              return (
+                '<tr>' +
+                '<td class="mono strong">' + esc(act.nro_serie) + '</td>' +
+                '<td>' + esc(act.nom_familia) + '</td>' +
+                '<td class="num mono">' + esc(usoTxt) + '</td>' +
+                '<td class="mono">' + esc(ultMtoTxt) + '</td>' +
+                '<td class="num mono">' + act.tot_mto_realiz + ' / ' + act.tot_mto_pend + '</td>' +
+                '<td class="num mono">' + act.tot_fallas_hist + '</td>' +
+                '<td class="mono">' + esc(ticketTxt) + '</td>' +
+                '<td>' + esc(servTxt) + '</td>' +
+                '<td>' + esc(formatSupLastEventAndPhase(act)) + '</td>' +
+                '<td><span class="badge ' + (isActAlert ? "badge-danger" : "badge-ok") + '">' + (isActAlert ? "ALERTA" : "OK") + '</span></td>' +
+                '</tr>'
+              );
             }).join("") +
-            '</tbody></table></div>';
-        movCardHtml = '<div class="card"><div class="card-header"><h3 class="card-title">Movimientos del día</h3></div><div class="card-body">' + movBlock + '</div></div>';
-      }
+            '</tbody></table></div>') +
+        '</div></div>';
 
-      resHtml =
-        '<div class="callout ' + sitClass + '">' +
-        '<div class="btn-row" style="justify-content:space-between">' +
-        '<div><strong>Situación general:</strong> <span class="badge ' + sitBadge + '">' + esc(r.situacion) + '</span> · Criterio: <span class="mono">' + esc(r.criterio) + '</span></div>' +
-        '</div>' +
-        (r.motivos_alerta.length
-          ? '<ul style="margin:6px 0 0 18px">' + r.motivos_alerta.map(function (m) { return '<li>' + esc(m) + '</li>'; }).join("") + '</ul>'
-          : '<div style="margin-top:4px">Sin incidencias ni preventivos vencidos detectados.</div>') +
-        '</div>' +
-        '<div class="card"><div class="card-header"><h3 class="card-title">Resumen de mi cuenta</h3></div><div class="card-body">' + clienteBlock + '</div></div>' +
-        (isCliente
-          ? '<div class="card"><div class="card-header"><h3 class="card-title">Mis equipos registrados</h3></div><div class="card-body">' + activosBlock + '</div></div>'
-          : '<div class="grid-2"><div class="card"><div class="card-header"><h3 class="card-title">Equipos registrados</h3></div><div class="card-body">' + activosBlock + '</div></div>' + movCardHtml + '</div>') +
-        '<div class="card"><div class="card-header"><h3 class="card-title">' + (isCliente ? 'Servicios reservados, pagados y en proceso' : 'Tickets vigentes (R / V)') + '</h3></div><div class="card-body">' + ticketsBlock + '</div></div>' +
-        ejecutadosBlock;
+      posHtml = resumenCard + equiposCard;
     }
 
-    var atajosConsultaHtml = isCliente
-      ? '<button type="button" id="btn-cs-doc-fiel" class="btn btn-sm">Mi cuenta</button>' +
-        '<button type="button" id="btn-cs-serie-cel001" class="btn btn-sm">Número de serie CEL001</button>' +
-        '<button type="button" id="btn-cs-serie-cel002" class="btn btn-sm">Número de serie CEL002</button>'
-      : '<button type="button" id="btn-cs-doc-fiel" class="btn btn-sm">Doc. 01-45892134</button>' +
-        '<button type="button" id="btn-cs-doc-7210" class="btn btn-sm">Doc. 01-72104598</button>' +
-        '<button type="button" id="btn-cs-serie-cel001" class="btn btn-sm">Serie CEL001</button>' +
-        '<button type="button" id="btn-cs-serie-cel003" class="btn btn-sm">Serie CEL003</button>';
+    if (isCliente) {
+      // Cliente autenticado: entrada directa en 0 clics, sin formulario ni pestañas ni bitácoras técnicas
+      body.innerHTML = posHtml;
+      return;
+    }
 
+    // Reutilizable para perfil autorizado de Atención al cliente (tipo + número de documento)
     body.innerHTML =
-      '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Buscador de situación (por cuenta o por número de serie)</h3><span class="subtle">Actualizado con tu estado actual</span></div>' +
+      '<div class="card" id="posicion-buscador-card">' +
+      '<div class="card-header"><h3 class="card-title">Consultar Posición Consolidada del Cliente</h3><span class="subtle">Acceso directo por clave primaria</span></div>' +
       '<div class="card-body">' +
-      '<div class="btn-row" style="margin-bottom:10px">' +
-      '<span class="subtle">Consultas rápidas:</span>' +
-      atajosConsultaHtml +
-      '</div>' +
       '<div class="form-grid">' +
-      '<div class="field"><label>Modo de búsqueda</label><select id="cs-modo"><option value="documento"' + (cs.modo === "documento" ? " selected" : "") + '>Mi cuenta</option><option value="serie"' + (cs.modo === "serie" ? " selected" : "") + '>Por número de serie</option></select></div>' +
-      '<div class="field"><label>' + (isCliente ? 'Tipo de documento' : 'tipo_doc') + '</label><select id="cs-tipodoc"' + ((cs.modo === "serie" || isCliente) ? " disabled" : "") + '><option value="01"' + (cs.tipo_doc === "01" ? " selected" : "") + '>DNI</option><option value="06"' + (cs.tipo_doc === "06" ? " selected" : "") + '>RUC</option></select></div>' +
-      '<div class="field"><label>' + (isCliente ? 'Documento' : 'cod_cliente') + '</label><input id="cs-cliente" class="mono" type="text" value="' + esc(cs.cod_cliente) + '"' + ((cs.modo === "serie" || isCliente) ? " disabled readonly" : "") + '></div>' +
-      '<div class="field"><label>' + (isCliente ? 'Número de serie' : 'nro_serie') + '</label><input id="cs-serie" class="mono" type="text" value="' + esc(cs.nro_serie) + '"' + (cs.modo === "documento" ? " disabled" : "") + '></div>' +
+      '<div class="field"><label for="cs-tipodoc">Tipo de documento</label><select id="cs-tipodoc">' +
+      '<option value="01"' + (cs.tipo_doc === "01" ? " selected" : "") + '>DNI</option>' +
+      '<option value="06"' + (cs.tipo_doc === "06" ? " selected" : "") + '>RUC</option>' +
+      '<option value="04"' + (cs.tipo_doc === "04" ? " selected" : "") + '>Carné de extranjería</option>' +
+      '</select></div>' +
+      '<div class="field"><label for="cs-cliente">Número de documento</label><input id="cs-cliente" class="mono" type="text" value="' + esc(cs.cod_cliente || "") + '" placeholder="Ej. 45892134"></div>' +
       '</div>' +
       '<div class="btn-row" style="margin-top:12px"><button type="button" id="btn-cs-buscar" class="btn btn-primary">Consultar</button></div>' +
       '</div></div>' +
-      resHtml;
+      posHtml;
 
-    document.getElementById("cs-modo").onchange = function (e) { ui.consulta.modo = e.target.value; renderConsulta(); };
-    document.getElementById("btn-cs-buscar").onclick = function () {
-      ui.consulta.modo = document.getElementById("cs-modo").value;
-      if (!isCliente) {
-        ui.consulta.tipo_doc = document.getElementById("cs-tipodoc").value;
-        ui.consulta.cod_cliente = document.getElementById("cs-cliente").value.trim();
-      }
-      ui.consulta.nro_serie = document.getElementById("cs-serie").value.trim().toUpperCase();
-      ui.consulta.criterioActivo = {
-        modo: ui.consulta.modo,
-        tipo_doc: ui.consulta.tipo_doc,
-        cod_cliente: ui.consulta.cod_cliente,
-        nro_serie: ui.consulta.nro_serie
-      };
-      var res = searchCritical(ui.consulta.criterioActivo);
-      if (!res.ok) {
-        showToast(res.error, "warn");
-        ui.consulta.resultado = null;
-      } else {
-        ui.consulta.resultado = res.consulta;
-      }
-      renderConsulta();
-    };
-    document.getElementById("btn-cs-doc-fiel").onclick = function () {
-      ui.consulta.modo = "documento";
-      ui.consulta.tipo_doc = "01";
-      ui.consulta.cod_cliente = "45892134";
-      ui.consulta.criterioActivo = { modo: "documento", tipo_doc: "01", cod_cliente: "45892134", nro_serie: ui.consulta.nro_serie };
-      renderConsulta();
-    };
-    var btn7210 = document.getElementById("btn-cs-doc-7210");
-    if (btn7210) {
-      btn7210.onclick = function () {
+    var btnBuscar = document.getElementById("btn-cs-buscar");
+    if (btnBuscar) {
+      btnBuscar.onclick = function () {
+        var elTipo = document.getElementById("cs-tipodoc");
+        var elCli = document.getElementById("cs-cliente");
         ui.consulta.modo = "documento";
-        ui.consulta.tipo_doc = "01";
-        ui.consulta.cod_cliente = "72104598";
-        ui.consulta.criterioActivo = { modo: "documento", tipo_doc: "01", cod_cliente: "72104598", nro_serie: ui.consulta.nro_serie };
-        renderConsulta();
-      };
-    }
-    document.getElementById("btn-cs-serie-cel001").onclick = function () {
-      ui.consulta.modo = "serie";
-      ui.consulta.nro_serie = "CEL001";
-      ui.consulta.criterioActivo = { modo: "serie", tipo_doc: ui.consulta.tipo_doc, cod_cliente: ui.consulta.cod_cliente, nro_serie: "CEL001" };
-      renderConsulta();
-    };
-    var btnCel002 = document.getElementById("btn-cs-serie-cel002");
-    if (btnCel002) {
-      btnCel002.onclick = function () {
-        ui.consulta.modo = "serie";
-        ui.consulta.nro_serie = "CEL002";
-        ui.consulta.criterioActivo = { modo: "serie", tipo_doc: ui.consulta.tipo_doc, cod_cliente: ui.consulta.cod_cliente, nro_serie: "CEL002" };
-        renderConsulta();
-      };
-    }
-    var btnCel003 = document.getElementById("btn-cs-serie-cel003");
-    if (btnCel003) {
-      btnCel003.onclick = function () {
-        ui.consulta.modo = "serie";
-        ui.consulta.nro_serie = "CEL003";
-        ui.consulta.criterioActivo = { modo: "serie", tipo_doc: ui.consulta.tipo_doc, cod_cliente: ui.consulta.cod_cliente, nro_serie: "CEL003" };
+        ui.consulta.tipo_doc = elTipo ? elTipo.value : "01";
+        ui.consulta.cod_cliente = elCli ? elCli.value.trim() : "";
+        ui.consulta.criterioActivo = {
+          modo: "documento",
+          tipo_doc: ui.consulta.tipo_doc,
+          cod_cliente: ui.consulta.cod_cliente
+        };
+        var res = getConsolidatedClientPosition(ui.consulta.criterioActivo);
+        if (!res.ok) {
+          showToast(res.error, "warn");
+          ui.consulta.resultado = null;
+        } else {
+          ui.consulta.resultado = res;
+        }
         renderConsulta();
       };
     }
@@ -5851,6 +6171,8 @@
     consumePart: consumePart,
     registerAdditionalFailure: registerAdditionalFailure,
     closeWorkshopTicket: closeWorkshopTicket,
+    getConsolidatedClientPosition: getConsolidatedClientPosition,
+    regenerateConsolidatedCutoff: regenerateConsolidatedCutoff,
     searchCritical: searchCritical,
     getClientServicesData: getClientServicesData,
     hasWorkshopActivity: hasWorkshopActivity,
