@@ -14,8 +14,9 @@
       { cod_canal: "CAN1C", nombre: "Teléfono", origen: "PDF" }
     ],
     pendientesValidar: [
-      "Horario del lote 20260002 (20261005 0800–0900, 60 min) frente a SRV002 (90 min): se conserva como ejemplo PDF y se excluye en corridas Batch nuevas.",
-      "Valores históricos y rangos exactos de aprobación gerencial para HIST_KPI_TIEMPO.",
+      "Horario del lote 20260002 (20261005 08:00–09:00, 60 min) frente a SRV002 (90 min): se conserva como ejemplo PDF y se excluye en corridas Batch nuevas.",
+      "Cifras oficiales de PC4 y rangos de aprobación gerencial para HIST_KPI_TIEMPO.",
+      "Confirmación formal de si Tablas (2).pdf sustituye al diccionario anterior antes de migrar códigos o reemplazar CUENTA_MANTENIMIENTO.",
       "Regla de tolerancia eléctrica (RGL-VOLT) y umbrales definitivos de consumo auxiliar de repuestos."
     ]
   };
@@ -1711,64 +1712,96 @@
       }
     ],
 
-    // Históricos de indicadores Batch (PDF 202610)
-    HIST_KPI_PERIODOS: {
-      "202610": {
+    // Tablas históricas mensuales de KPIs Batch separadas por periodo (solo lectura gerencial)
+    // HIST_KPI_TIEMPO permanece sin registros mientras no estén confirmadas las cifras oficiales de PC4.
+    HIST_KPI_TIEMPO: [],
+
+    HIST_KPI_TECNICO: [
+      {
         periodo: "202610",
         origen: "PDF",
-        tiempo: {
-          nota: "Los valores históricos exactos y los rangos de decisión gerencial para HIST_KPI_TIEMPO están pendientes de validar en el diccionario de datos.",
-          pendiente_validacion: true,
-          control: {
-            cerrados_totales: null,
-            dentro_duracion: null,
-            fuera_duracion: null
-          },
-          filas: [
-            { cod_serv: "SRV001", desc_serv: "Cambio de pantalla", duracion_min: 60, dentro_tiempo: null, fuera_tiempo: null, porcentaje: null, nivel: "Pendiente validar", decision: "Pendiente validar" },
-            { cod_serv: "SRV002", desc_serv: "Cambio de batería", duracion_min: 90, dentro_tiempo: null, fuera_tiempo: null, porcentaje: null, nivel: "Pendiente validar", decision: "Pendiente validar" },
-            { cod_serv: "SRV003", desc_serv: "Diagnóstico integral y calibración", duracion_min: 45, dentro_tiempo: null, fuera_tiempo: null, porcentaje: null, nivel: "Pendiente validar", decision: "Pendiente validar" }
-          ]
+        formula: "Acciones realizadas / (realizadas + fallidas) * 100",
+        rangos: "Alto: >= 95 % | Medio: >= 85 % y < 95 % | Bajo: < 85 %",
+        control: {
+          descargados: 8,
+          excluidos: 2,
+          rechazados: 0,
+          procesados: 6,
+          acciones_totales: 44,
+          realizadas: 40,
+          fallidas: 4
         },
-        tecnico: {
-          formula: "Acciones realizadas / (realizadas + fallidas) * 100",
-          rangos: "Alto: >= 95 % | Medio: >= 85 % y < 95 % | Bajo: < 85 %",
-          control: {
-            descargados: 8,
-            excluidos: 2,
-            rechazados: 0,
-            procesados: 6,
-            acciones_totales: 44,
-            realizadas: 40,
-            fallidas: 4
+        filas: [
+          {
+            cod_tecnico: "100001",
+            nom_tecnico: "Técnico Sénior E01",
+            realizadas: 19,
+            fallidas: 3,
+            efectividad: 86.36,
+            nivel: "Medio",
+            decision: "Seguimiento de fallas y capacitación focalizada en E01."
           },
-          filas: [
-            { cod_tecnico: "100001", nom_tecnico: "Técnico Sénior E01", realizadas: 19, fallidas: 3, efectividad: 86.36, nivel: "Medio" },
-            { cod_tecnico: "100002", nom_tecnico: "Técnico Sénior E02", realizadas: 21, fallidas: 1, efectividad: 95.45, nivel: "Alto" }
-          ]
-        },
-        capacidad: {
-          formula: "Ejecutados / programados * 100",
-          rangos: "Alto: >= 85 % | Medio: >= 60 % y < 85 % | Bajo: < 60 %",
-          control: {
-            lotes_totales: 6,
-            lotes_excluidos: 1,
-            lotes_rechazados: 0,
-            lotes_procesados: 5,
-            programados_totales: 9,
-            ejecutados_totales: 6,
-            no_ejecutados_totales: 3
-          },
-          filas: [
-            { cod_serv: "SRV001", desc_serv: "Cambio de pantalla", ejecutados: 3, programados: 4, aprovechamiento: 75.00, nivel: "Medio" },
-            { cod_serv: "SRV002", desc_serv: "Cambio de batería", ejecutados: 2, programados: 4, aprovechamiento: 50.00, nivel: "Bajo" },
-            { cod_serv: "SRV003", desc_serv: "Diagnóstico integral y calibración", ejecutados: 1, programados: 1, aprovechamiento: 100.00, nivel: "Alto" }
-          ]
-        }
+          {
+            cod_tecnico: "100002",
+            nom_tecnico: "Técnico Sénior E02",
+            realizadas: 21,
+            fallidas: 1,
+            efectividad: 95.45,
+            nivel: "Alto",
+            decision: "Mantener estándar operativo en E02."
+          }
+        ]
       }
-    },
+    ],
 
-    // Metadatos de sesión operativa (no alteran el histórico 202610)
+    HIST_KPI_CAPACIDAD: [
+      {
+        periodo: "202610",
+        origen: "PDF",
+        formula: "Ejecutados / programados * 100",
+        rangos: "Alto: >= 85 % | Medio: >= 60 % y < 85 % | Bajo: < 60 %",
+        control: {
+          lotes_totales: 6,
+          lotes_excluidos: 1,
+          lotes_rechazados: 0,
+          lotes_procesados: 5,
+          programados_totales: 9,
+          ejecutados_totales: 6,
+          no_ejecutados_totales: 3
+        },
+        filas: [
+          {
+            cod_serv: "SRV001",
+            desc_serv: "Cambio de pantalla",
+            ejecutados: 3,
+            programados: 4,
+            aprovechamiento: 75.00,
+            nivel: "Medio",
+            decision: "Ajustar asignación y ventanas de programación."
+          },
+          {
+            cod_serv: "SRV002",
+            desc_serv: "Cambio de batería",
+            ejecutados: 2,
+            programados: 4,
+            aprovechamiento: 50.00,
+            nivel: "Bajo",
+            decision: "Revisar demanda, reprogramación y balanceo multi-isla."
+          },
+          {
+            cod_serv: "SRV003",
+            desc_serv: "Diagnóstico integral y calibración",
+            ejecutados: 1,
+            programados: 1,
+            aprovechamiento: 100.00,
+            nivel: "Alto",
+            decision: "Capacidad aprovechada según lo programado."
+          }
+        ]
+      }
+    ],
+
+    // Estado operativo de la sesión (no altera los históricos mensuales)
     ultimaCorridaBatch: null,
     ultimoComprobanteVenta: null,
     ultimoCambioLive: null,

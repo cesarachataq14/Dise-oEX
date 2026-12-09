@@ -10,54 +10,48 @@
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar" aria-label="Navegación principal">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+    <aside id="app-sidebar" class="sidebar" aria-label="Navegación principal">
       <div class="sidebar-brand">
-        <div class="brand-tag mono">MOD-EXT · v0.1</div>
         <h1>Sistema de Mantenimiento</h1>
         <p class="brand-sub">Módulo Externo</p>
       </div>
 
       <nav class="sidebar-nav" id="sidebar-nav">
         <button type="button" class="nav-item active" data-view="catalogos">
-          <span class="nav-index mono">01</span>
           <span>Catálogos y parámetros</span>
         </button>
         <button type="button" class="nav-item" data-view="batch">
-          <span class="nav-index mono">02</span>
           <span>Batch de generación de tickets</span>
         </button>
         <button type="button" class="nav-item" data-view="venta">
-          <span class="nav-index mono">03</span>
           <span>Venta y reserva online</span>
         </button>
         <button type="button" class="nav-item" data-view="taller">
-          <span class="nav-index mono">04</span>
           <span>Trazabilidad en taller</span>
         </button>
         <button type="button" class="nav-item" data-view="consulta">
-          <span class="nav-index mono">05</span>
           <span>Consulta crítica</span>
         </button>
         <button type="button" class="nav-item" data-view="indicadores">
-          <span class="nav-index mono">06</span>
           <span>Indicadores</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
         <div class="legend-block">
-          <div class="legend-title">Referencia de datos</div>
+          <div class="legend-title">Origen de datos</div>
           <div class="legend-row">
             <span class="badge badge-pdf">Ref. PDF</span>
-            <span>Registro base de la guía</span>
+            <span>Guía del Módulo Externo</span>
           </div>
           <div class="legend-row">
             <span class="badge badge-demo">Demo aux.</span>
-            <span>Dato auxiliar de ensayo</span>
+            <span>Dato auxiliar de prueba</span>
           </div>
           <div class="legend-row">
             <span class="badge badge-pending">Pendiente validar</span>
-            <span>Diccionario / diseño lógico</span>
+            <span>Por confirmar en diccionario</span>
           </div>
         </div>
       </div>
@@ -65,21 +59,24 @@
 
     <div class="main-area">
       <header class="topbar">
-        <div class="topbar-title-group">
-          <h2 id="view-title">Catálogos y parámetros</h2>
-          <p id="view-subtitle" class="topbar-sub">Consulta de catálogos operativos, etapas de protocolos, reglas y políticas</p>
+        <div class="topbar-leading">
+          <button type="button" id="btn-menu-toggle" class="btn btn-sm menu-toggle" aria-controls="app-sidebar" aria-expanded="false">Menú</button>
+          <div class="topbar-title-group">
+            <h2 id="view-title">Catálogos y parámetros</h2>
+            <p id="view-subtitle" class="topbar-sub">Servicios, repuestos, protocolos, reglas y políticas</p>
+          </div>
         </div>
         <div class="topbar-actions">
           <div class="status-pill">
-            <span class="status-label">Canal activo</span>
+            <span class="status-label">Canal</span>
             <span id="topbar-canal" class="mono strong">CAN1A</span>
             <span class="sep">·</span>
             <span class="status-label">Corr.</span>
             <span id="topbar-corr" class="mono">0000001</span>
           </div>
           <div class="status-pill">
-            <span class="status-label">Fecha demo</span>
-            <span id="topbar-fecha" class="mono">20261025</span>
+            <span class="status-label">Fecha</span>
+            <span id="topbar-fecha" class="mono">25/10/2026</span>
           </div>
           <button type="button" id="btn-reset-demo" class="btn btn-ghost btn-sm" title="Restaurar estado inicial de la demo">
             Restablecer demo

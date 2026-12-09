@@ -6,27 +6,27 @@
   var VIEW_META = {
     catalogos: {
       title: "Catálogos y parámetros",
-      subtitle: "Servicios, repuestos, protocolos por etapas, reglas de sensores y políticas operativas"
+      subtitle: "Servicios, repuestos, protocolos por etapas, reglas y políticas"
     },
     batch: {
       title: "Batch de generación de tickets",
-      subtitle: "Cruce de calendario y capacidad sin superposiciones por etapa, isla ni técnico"
+      subtitle: "Generación de lotes y turnos por ventana operativa, isla y técnico"
     },
     venta: {
       title: "Venta y reserva online",
-      subtitle: "Cotización de solo lectura con invalidación al editar, reserva, pago, anulación y visor en vivo"
+      subtitle: "Cotización de solo lectura, reserva, pago y anulación en línea"
     },
     taller: {
       title: "Trazabilidad en taller",
-      subtitle: "CUENTA_MANTENIMIENTO, acciones con cadena PRR, sensores, repuestos y cierre completo a estado E"
+      subtitle: "Registro de acciones, control de sensores, consumo de repuestos y cierre"
     },
     consulta: {
       title: "Consulta crítica",
-      subtitle: "Vista unificada por documento o serie sincronizada con los movimientos en vivo"
+      subtitle: "Estado de cliente, equipos y tickets vigentes en una sola vista"
     },
     indicadores: {
       title: "Indicadores",
-      subtitle: "Tablero gerencial Batch por periodo y visor operativo en vivo de la sesión"
+      subtitle: "Dashboard mensual de KPIs Batch por periodo"
     }
   };
 
@@ -36,6 +36,7 @@
     activeView: "catalogos",
     catalogosTab: "servicios",
     filtrosServicios: { familia: "", tipo: "", estado: "", codigo: "" },
+    servicioEditando: null,
     filtrosRepuestos: { familia: "", estado: "", texto: "" },
     protocoloSeleccionado: "PROT01",
     batchForm: {
@@ -57,6 +58,7 @@
       cotizacion: null,
       cotizacionFirma: "",
       cotizacionInvalida: false,
+      liveViewerOpen: false,
       liveTab: "lotes",
       liveCanalFilter: "TODOS"
     },
@@ -186,6 +188,28 @@
       }
     }
 
+    var kpiTables = ["HIST_KPI_TIEMPO", "HIST_KPI_TECNICO", "HIST_KPI_CAPACIDAD"];
+    for (var kt = 0; kt < kpiTables.length; kt++) {
+      var tblName = kpiTables[kt];
+      if (!Array.isArray(savedState[tblName])) {
+        savedState[tblName] = clone(seed[tblName] || []);
+        changed = true;
+      } else if (Array.isArray(seed[tblName])) {
+        var perIndex = {};
+        for (var pi = 0; pi < savedState[tblName].length; pi++) {
+          perIndex[savedState[tblName][pi].periodo] = true;
+        }
+        for (var sk = 0; sk < seed[tblName].length; sk++) {
+          var kRec = seed[tblName][sk];
+          if (kRec && kRec.periodo && !perIndex[kRec.periodo]) {
+            savedState[tblName].push(clone(kRec));
+            perIndex[kRec.periodo] = true;
+            changed = true;
+          }
+        }
+      }
+    }
+
     return changed;
   }
 
@@ -282,6 +306,7 @@
   function resetDemo() {
     state = global.createInitialState();
     safeSetStorage(STORAGE_KEY, JSON.stringify(state));
+    ui.servicioEditando = null;
     ui.batchLoteSeleccionado = "";
     ui.venta.cotizacion = null;
     ui.venta.cotizacionFirma = "";
@@ -329,6 +354,53 @@
 
   function formatHourRange(ini, fin) {
     return esc(ini) + "–" + esc(fin);
+  }
+
+  function formatDateDisplay(yyyymmdd) {
+    var s = String(yyyymmdd || "").trim();
+    if (/^\d{8}$/.test(s)) {
+      return s.slice(6, 8) + "/" + s.slice(4, 6) + "/" + s.slice(0, 4);
+    }
+    return s || "—";
+  }
+
+  function formatTimeDisplay(hhmmOr6) {
+    var s = String(hhmmOr6 || "").trim();
+    if (/^\d{4}$/.test(s)) {
+      return s.slice(0, 2) + ":" + s.slice(2, 4);
+    }
+    if (/^\d{6}$/.test(s)) {
+      return s.slice(0, 2) + ":" + s.slice(2, 4) + ":" + s.slice(4, 6);
+    }
+    return s || "—";
+  }
+
+  function formatHourRangeDisplay(ini, fin) {
+    return esc(formatTimeDisplay(ini) + "–" + formatTimeDisplay(fin));
+  }
+
+  function formatTimestampDisplay(ts17) {
+    var s = String(ts17 || "").trim();
+    if (/^\d{14,17}$/.test(s)) {
+      return formatDateDisplay(s.slice(0, 8)) + " " + formatTimeDisplay(s.slice(8, 14));
+    }
+    return s || "—";
+  }
+
+  function formatPeriodDisplay(yyyymm) {
+    var s = String(yyyymm || "").trim();
+    if (/^\d{6}$/.test(s)) {
+      return s.slice(4, 6) + "/" + s.slice(0, 4);
+    }
+    return s || "—";
+  }
+
+  function normalizeDateInput(val) {
+    var s = String(val || "").trim();
+    if (/^\d{8}$/.test(s)) return s;
+    var m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (m) return m[3] + m[2] + m[1];
+    return s;
   }
 
   function nowTimestamp17() {
@@ -618,7 +690,7 @@
   }
 
   // ============================================================================
-  // Punto 2: Batch sin superposición de isla/técnico y validación por etapa
+  // Generación Batch sin superposición de isla/técnico y validación por etapa
   // ============================================================================
 
   function intervalsOverlap(aStart, aEnd, bStart, bEnd) {
@@ -674,15 +746,80 @@
     };
   }
 
+  function updateService(params) {
+    var codServ = String(params.cod_serv || "").trim();
+    var descServ = String(params.desc_serv || "").trim();
+    var codTipo = String(params.cod_tipo_mant || "").trim().toUpperCase();
+    var unidadMetrica = String(params.unidad_metrica || "No aplica").trim();
+    var valorRaw = params.valor_metrica;
+    var duracionMin = parseInt(params.duracion_min, 10);
+    var tarifa = Number(params.tarifa);
+    var estado = String(params.estado || "A").trim().toUpperCase();
+
+    if (!descServ) return { ok: false, error: "La descripción del servicio no puede estar vacía." };
+    if (codTipo !== "P" && codTipo !== "C" && codTipo !== "E") {
+      return { ok: false, error: "Tipo de mantenimiento inválido (use P, C o E)." };
+    }
+    if (isNaN(duracionMin) || duracionMin <= 0) {
+      return { ok: false, error: "La duración en minutos debe ser mayor a 0." };
+    }
+    if (isNaN(tarifa) || tarifa < 0) {
+      return { ok: false, error: "La tarifa debe ser un número mayor o igual a 0." };
+    }
+    if (estado !== "A" && estado !== "I") {
+      return { ok: false, error: "El estado del servicio debe ser A (Activo) o I (Inactivo)." };
+    }
+
+    var valorFinal = null;
+    var unidadFinal = unidadMetrica || "No aplica";
+    if (codTipo === "P" && unidadFinal !== "No aplica") {
+      var vNum = Number(valorRaw);
+      if (isNaN(vNum) || vNum <= 0) {
+        return { ok: false, error: "Indica un valor numérico positivo para la métrica preventiva." };
+      }
+      valorFinal = vNum;
+    } else {
+      unidadFinal = "No aplica";
+      valorFinal = null;
+    }
+
+    return commitTransaction(function (draft) {
+      var srv = getServiceByCode(draft, codServ);
+      if (!srv) return { ok: false, error: "Servicio " + codServ + " no encontrado." };
+      srv.desc_serv = descServ;
+      srv.cod_tipo_mant = codTipo;
+      srv.unidad_metrica = unidadFinal;
+      srv.valor_metrica = valorFinal;
+      srv.duracion_min = duracionMin;
+      srv.tarifa = Number(tarifa.toFixed(2));
+      srv.estado = estado;
+      return { ok: true, servicio: clone(srv) };
+    });
+  }
+
+  function toggleServiceStatus(codServ, nextEstado) {
+    var code = String(codServ || "").trim();
+    return commitTransaction(function (draft) {
+      var srv = getServiceByCode(draft, code);
+      if (!srv) return { ok: false, error: "Servicio " + code + " no encontrado." };
+      var target = nextEstado ? String(nextEstado).trim().toUpperCase() : (srv.estado === "A" ? "I" : "A");
+      if (target !== "A" && target !== "I") {
+        return { ok: false, error: "Estado objetivo inválido." };
+      }
+      srv.estado = target;
+      return { ok: true, servicio: clone(srv) };
+    });
+  }
+
   function runBatch(params) {
-    var fechaProceso = String(params.fecha_proceso || "").trim();
-    var fechaInicio = String(params.fecha_inicio || "").trim();
-    var fechaFin = String(params.fecha_fin || "").trim();
+    var fechaProceso = normalizeDateInput(params.fecha_proceso || "");
+    var fechaInicio = normalizeDateInput(params.fecha_inicio || "");
+    var fechaFin = normalizeDateInput(params.fecha_fin || "");
     var filtroServ = String(params.cod_serv || "").trim();
     var filtroCola = String(params.tip_cola || "").trim();
 
     if (!/^\d{8}$/.test(fechaProceso) || !/^\d{8}$/.test(fechaInicio) || !/^\d{8}$/.test(fechaFin)) {
-      return { ok: false, error: "Las fechas de proceso, inicio y fin deben tener formato AAAAMMDD de 8 dígitos." };
+      return { ok: false, error: "Las fechas de proceso, inicio y fin deben tener formato DD/MM/AAAA o AAAAMMDD." };
     }
     if (fechaInicio > fechaFin) {
       return { ok: false, error: "La fecha de inicio no puede ser mayor que la fecha de fin." };
@@ -932,13 +1069,13 @@
   }
 
   // ============================================================================
-  // Punto 1 y 4: Cotización, Reserva, Pago y Anulación
+  // Cotización, Reserva, Pago y Anulación online
   // ============================================================================
 
   function getQuote(params) {
     var tipoDoc = String(params.tipo_doc || "01").trim();
     var codCliente = String(params.cod_cliente || "").trim();
-    var fechaDeseada = String(params.fecha_deseada || "").trim();
+    var fechaDeseada = normalizeDateInput(params.fecha_deseada || "");
     var codServ = String(params.cod_serv || "").trim();
     var nroSerie = String(params.nro_serie || "").trim().toUpperCase();
     var codFamilia = String(params.cod_familia || "CEL").trim().toUpperCase();
@@ -946,7 +1083,7 @@
     var docErr = validateDocument(tipoDoc, codCliente);
     if (docErr) return { ok: false, error: docErr };
     if (!/^\d{8}$/.test(fechaDeseada)) {
-      return { ok: false, error: "La fecha deseada debe tener formato AAAAMMDD de 8 dígitos." };
+      return { ok: false, error: "La fecha deseada debe tener formato DD/MM/AAAA o AAAAMMDD." };
     }
 
     var clientInfo = getClientRegisteredAssets(state, tipoDoc, codCliente);
@@ -988,6 +1125,9 @@
 
     var servicio = getServiceByCode(state, codServ);
     if (!servicio) return { ok: false, error: "Servicio no encontrado en el catálogo." };
+    if (servicio.estado !== "A") {
+      return { ok: false, error: "El servicio " + servicio.cod_serv + " está dado de baja lógica (I) y no admite nuevas cotizaciones." };
+    }
     if (servicio.cod_familia && familiaElegida && servicio.cod_familia !== familiaElegida) {
       return {
         ok: false,
@@ -1244,7 +1384,7 @@
       var commInfo = getTicketCommercialInfo(draft, ticket.cod_lote, ticket.cod_ticket);
       var cuenta = commInfo.cuenta || getCuentaByTicket(draft, ticket.cod_lote, ticket.cod_ticket);
 
-      // Punto 4: Bloquear anulación online si ya tiene repuestos consumidos
+      // Bloquear anulación online si ya tiene repuestos consumidos
       var tieneRepuestosEnDetalle = cuenta && draft.DETALLE_TICKET_REPUESTOS.some(function (d) {
         return d.cod_cta_mto === cuenta.cod_cta_mto && d.cantidad > 0;
       });
@@ -1331,7 +1471,7 @@
   }
 
   // ============================================================================
-  // Punto 3 y 6: Taller con CUENTA_MANTENIMIENTO, PRR y cierre V -> E
+  // Trazabilidad en taller con CUENTA_MANTENIMIENTO, cadena PRR y cierre V -> E
   // ============================================================================
 
   function findWorkshopTicket(query) {
@@ -1617,7 +1757,7 @@
   }
 
   // ============================================================================
-  // Punto 5: Consulta crítica por último movimiento en BITACORA_MOV_CANAL
+  // Consulta crítica por último movimiento en BITACORA_MOV_CANAL
   // ============================================================================
 
   function searchCritical(params) {
@@ -1791,6 +1931,140 @@
       return td.ticket.estado_ticket === "E";
     });
 
+    // 4. Proyección del día sobre acumulados preconsolidados (sin doble conteo ni mutar MAESTRA_CLIENTES)
+    function computeProjectedClientMetrics() {
+      var fecCorte = cliente && cliente.fec_ult_act ? String(cliente.fec_ult_act) : "";
+      var baseMonto = cliente ? Number(cliente.monto_total_actual || 0) : 0;
+      var baseSolic = cliente ? Number(cliente.nro_total_serv_solic || 0) : 0;
+      var baseRlz = cliente ? Number(cliente.nro_total_serv_rlz || 0) : 0;
+      var basePend = cliente ? Number(cliente.nro_total_serv_pend || 0) : 0;
+      var baseAnu = cliente ? Number(cliente.nro_total_serv_anu || 0) : 0;
+
+      var targetTipo = cliente ? cliente.tipo_doc : (modo === "documento" ? tipoDoc : "");
+      var targetCli = cliente ? cliente.cod_cliente : (modo === "documento" ? codCliente : "");
+
+      // Reconstruir ciclos cronológicos por ticket para que R -> V cuente 1 solicitud y R -> V -> A netee el pendiente/monto
+      var movsOrdenados = state.BITACORA_MOV_CANAL
+        .filter(function (m) { return m && m.estado_trx !== "L" && m.cod_lote && m.cod_ticket; })
+        .slice()
+        .sort(compareCanalMovements);
+
+      var openCycleByKey = {};
+      var cycles = [];
+      for (var mi = 0; mi < movsOrdenados.length; mi++) {
+        var mv = movsOrdenados[mi];
+        var tKey = mv.cod_lote + "|" + mv.cod_ticket;
+        var cy = openCycleByKey[tKey];
+        if (!cy || mv.estado_trx === "R") {
+          cy = {
+            key: tKey,
+            cod_lote: mv.cod_lote,
+            cod_ticket: mv.cod_ticket,
+            tipo_doc: mv.tipo_doc,
+            cod_cliente: mv.cod_cliente,
+            last_fec: mv.fec_mov || "",
+            last_estado: mv.estado_trx,
+            mto_operac: mv.mto_operac !== null ? Number(mv.mto_operac) : 0
+          };
+          cycles.push(cy);
+          openCycleByKey[tKey] = cy;
+        } else {
+          cy.last_fec = mv.fec_mov || cy.last_fec;
+          cy.last_estado = mv.estado_trx;
+          if (mv.mto_operac !== null && mv.mto_operac !== undefined) {
+            cy.mto_operac = Number(mv.mto_operac);
+          }
+          if (mv.estado_trx === "A") {
+            delete openCycleByKey[tKey];
+          }
+        }
+      }
+
+      var deltaSolic = 0;
+      var deltaRlz = 0;
+      var deltaPend = 0;
+      var deltaAnu = 0;
+      var deltaMonto = 0;
+      var seenSeedKeys = {};
+
+      for (var ci = 0; ci < cycles.length; ci++) {
+        var cItem = cycles[ci];
+        if (targetCli) {
+          if (cItem.tipo_doc !== targetTipo || cItem.cod_cliente !== targetCli) continue;
+        } else {
+          var matchesSerieCycle = ticketsDetalle.some(function (td) {
+            return (td.ticket.cod_lote + "|" + td.ticket.cod_ticket) === cItem.key;
+          });
+          if (!matchesSerieCycle) continue;
+        }
+        if (fecCorte && cItem.last_fec && cItem.last_fec <= fecCorte) continue;
+
+        seenSeedKeys[cItem.key] = true;
+        deltaSolic += 1;
+
+        var tkObj = state.MAESTRA_TICKETS.find(function (tk) {
+          return tk.cod_lote === cItem.cod_lote && tk.cod_ticket === cItem.cod_ticket;
+        });
+        var ctaObj = getCuentaByTicket(state, cItem.cod_lote, cItem.cod_ticket);
+        var repMto = ctaObj ? Number(ctaObj.mto_repuestos || 0) : 0;
+
+        if (cItem.last_estado === "A") {
+          deltaAnu += 1;
+        } else if (cItem.last_estado === "R") {
+          deltaPend += 1;
+        } else if (cItem.last_estado === "V") {
+          if (tkObj && tkObj.estado_ticket === "E") {
+            deltaRlz += 1;
+          } else {
+            deltaPend += 1;
+          }
+          deltaMonto += cItem.mto_operac + repMto;
+        }
+      }
+
+      // Incluir tickets semilla posteriores al corte sin movimientos en bitácora (ej. 1000000107 del día demo)
+      for (var si = 0; si < ticketsDetalle.length; si++) {
+        var td = ticketsDetalle[si];
+        var sKey = td.ticket.cod_lote + "|" + td.ticket.cod_ticket;
+        if (seenSeedKeys[sKey] || td.ultimo_mov) continue;
+        if (fecCorte && td.ticket.fecha && td.ticket.fecha <= fecCorte) continue;
+
+        deltaSolic += 1;
+        var sTarifa = td.servicio ? Number(td.servicio.tarifa || 0) : 0;
+        var sRep = td.cuenta ? Number(td.cuenta.mto_repuestos || 0) : 0;
+        if (td.ticket.estado_ticket === "E") {
+          deltaRlz += 1;
+          deltaMonto += sTarifa + sRep;
+        } else if (td.ticket.estado_ticket === "V") {
+          deltaPend += 1;
+          deltaMonto += sTarifa + sRep;
+        } else if (td.ticket.estado_ticket === "R") {
+          deltaPend += 1;
+        }
+      }
+
+      return {
+        fec_corte_base: fecCorte,
+        base_monto: baseMonto,
+        base_solic: baseSolic,
+        base_rlz: baseRlz,
+        base_pend: basePend,
+        base_anu: baseAnu,
+        delta_solic: deltaSolic,
+        delta_rlz: deltaRlz,
+        delta_pend: deltaPend,
+        delta_anu: deltaAnu,
+        delta_monto: Number(deltaMonto.toFixed(2)),
+        monto_proyectado: Number((baseMonto + deltaMonto).toFixed(2)),
+        solic_proyectado: baseSolic + deltaSolic,
+        rlz_proyectado: baseRlz + deltaRlz,
+        pend_proyectado: basePend + deltaPend,
+        anu_proyectado: baseAnu + deltaAnu
+      };
+    }
+
+    var acumuladosProyectados = computeProjectedClientMetrics();
+
     return {
       ok: true,
       consulta: {
@@ -1798,6 +2072,7 @@
         situacion: motivosAlerta.length > 0 ? "ALERTA" : "OK",
         motivos_alerta: motivosAlerta,
         cliente: cliente,
+        acumulados_proyectados: acumuladosProyectados,
         activos: activosDetalle,
         tickets_vigentes: ticketsVigentes,
         tickets_ejecutados: ticketsEjecutados,
@@ -1807,31 +2082,38 @@
   }
 
   // ============================================================================
-  // Indicadores (histórico 202610 + resumen operativo de sesión)
+  // Indicadores Batch mensuales (solo lectura de históricos separados por periodo)
   // ============================================================================
 
+  function getAvailableKpiPeriods(draft) {
+    var src = draft || state;
+    var map = {};
+    var tables = [src.HIST_KPI_TIEMPO, src.HIST_KPI_TECNICO, src.HIST_KPI_CAPACIDAD];
+    for (var t = 0; t < tables.length; t++) {
+      var list = Array.isArray(tables[t]) ? tables[t] : [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].periodo) map[String(list[i].periodo)] = true;
+      }
+    }
+    return Object.keys(map).sort(function (a, b) { return b.localeCompare(a); });
+  }
+
   function getKpiData(periodo) {
-    var hist = state.HIST_KPI_PERIODOS[periodo] || null;
-    var accionesSesion = state.BITACORA_ACCIONES_MTO;
-    var rSesion = accionesSesion.filter(function (a) { return a.estado_accion === "R"; }).length;
-    var fSesion = accionesSesion.filter(function (a) { return a.estado_accion === "F"; }).length;
-    var totLotes = state.MAESTRA_LOTE_TICKETS.length;
-    var progSesion = state.MAESTRA_LOTE_TICKETS.reduce(function (acc, l) { return acc + l.tot_prog; }, 0);
-    var ejecSesion = state.MAESTRA_LOTE_TICKETS.reduce(function (acc, l) { return acc + l.tot_ejec; }, 0);
-    var movCanalOcupados = state.BITACORA_MOV_CANAL.filter(function (m) { return m.estado_trx !== "L"; }).length;
+    var per = String(periodo || "").trim();
+    var tList = Array.isArray(state.HIST_KPI_TIEMPO) ? state.HIST_KPI_TIEMPO : [];
+    var eList = Array.isArray(state.HIST_KPI_TECNICO) ? state.HIST_KPI_TECNICO : [];
+    var cList = Array.isArray(state.HIST_KPI_CAPACIDAD) ? state.HIST_KPI_CAPACIDAD : [];
+
+    var tiempo = tList.find(function (r) { return String(r.periodo) === per; }) || null;
+    var tecnico = eList.find(function (r) { return String(r.periodo) === per; }) || null;
+    var capacidad = cList.find(function (r) { return String(r.periodo) === per; }) || null;
 
     return {
-      periodo: periodo,
-      historico: hist,
-      sesion_viva: {
-        lotes_activos: totLotes,
-        tickets_programados: progSesion,
-        tickets_ejecutados: ejecSesion,
-        acciones_registradas: accionesSesion.length,
-        acciones_realizadas: rSesion,
-        acciones_fallidas: fSesion,
-        movimientos_canal_ocupados: movCanalOcupados
-      }
+      periodo: per,
+      periodos_disponibles: getAvailableKpiPeriods(state),
+      tiempo: tiempo,
+      tecnico: tecnico,
+      capacidad: capacidad
     };
   }
 
@@ -1863,7 +2145,7 @@
     var elFecha = document.getElementById("topbar-fecha");
     if (elCanal) elCanal.textContent = canal;
     if (elCorr) elCorr.textContent = libre ? libre.corr : "Agotado";
-    if (elFecha) elFecha.textContent = global.DEMO_META.fechaDemo;
+    if (elFecha) elFecha.textContent = formatDateDisplay(global.DEMO_META.fechaDemo);
 
     var meta = VIEW_META[ui.activeView];
     var titleEl = document.getElementById("view-title");
@@ -1917,6 +2199,7 @@
       var tipoLabel = { P: "Preventivo (P)", C: "Correctivo (C)", E: "Emergencia (E)" };
       var rows = filtrados.map(function (s) {
         var metricaTxt = s.valor_metrica ? (s.valor_metrica + " " + s.unidad_metrica) : s.unidad_metrica;
+        var toggleLabel = s.estado === "A" ? "Baja lógica" : "Reactivar";
         return (
           '<tr>' +
           '<td class="mono strong">' + esc(s.cod_serv) + '</td>' +
@@ -1930,9 +2213,41 @@
           '<td class="num">' + esc(formatMoney(s.tarifa)) + '</td>' +
           '<td><span class="badge ' + (s.estado === "A" ? "badge-ok" : "badge-neutral") + '">' + (s.estado === "A" ? "A · Activo" : "I · Inactivo") + '</span></td>' +
           '<td>' + originBadge(s.origen, false) + '</td>' +
+          '<td><div class="btn-row">' +
+          '<button type="button" class="btn btn-sm btn-srv-edit" data-serv="' + esc(s.cod_serv) + '">Editar</button>' +
+          '<button type="button" class="btn btn-sm btn-srv-toggle" data-serv="' + esc(s.cod_serv) + '" data-next="' + (s.estado === "A" ? "I" : "A") + '">' + toggleLabel + '</button>' +
+          '</div></td>' +
           '</tr>'
         );
       }).join("");
+
+      var srvEditTarget = ui.servicioEditando ? getServiceByCode(state, ui.servicioEditando) : null;
+      var editPanelHtml = srvEditTarget
+        ? '<div id="srv-edit-form" class="inline-edit-panel">' +
+          '<h4>Editar servicio <span class="mono">' + esc(srvEditTarget.cod_serv) + '</span></h4>' +
+          '<div class="form-grid">' +
+          '<div class="field"><label>Descripción</label><input id="edt-srv-desc" type="text" value="' + esc(srvEditTarget.desc_serv) + '"></div>' +
+          '<div class="field"><label>Tipo mant.</label><select id="edt-srv-tipo">' +
+          '<option value="P"' + (srvEditTarget.cod_tipo_mant === "P" ? " selected" : "") + '>P · Preventivo</option>' +
+          '<option value="C"' + (srvEditTarget.cod_tipo_mant === "C" ? " selected" : "") + '>C · Correctivo</option>' +
+          '<option value="E"' + (srvEditTarget.cod_tipo_mant === "E" ? " selected" : "") + '>E · Emergencia</option>' +
+          '</select></div>' +
+          '<div class="field"><label>Unidad métrica</label><select id="edt-srv-um">' +
+          '<option value="No aplica"' + (srvEditTarget.unidad_metrica === "No aplica" ? " selected" : "") + '>No aplica</option>' +
+          '<option value="MES"' + (srvEditTarget.unidad_metrica === "MES" ? " selected" : "") + '>MES</option>' +
+          '<option value="MESES"' + (srvEditTarget.unidad_metrica === "MESES" ? " selected" : "") + '>MESES</option>' +
+          '<option value="HORAS"' + (srvEditTarget.unidad_metrica === "HORAS" ? " selected" : "") + '>HORAS</option>' +
+          '</select></div>' +
+          '<div class="field"><label>Valor métrica</label><input id="edt-srv-vm" class="mono" type="number" min="0" value="' + (srvEditTarget.valor_metrica !== null && srvEditTarget.valor_metrica !== undefined ? esc(srvEditTarget.valor_metrica) : "") + '"></div>' +
+          '<div class="field"><label>Duración (min)</label><input id="edt-srv-dur" class="mono" type="number" min="1" value="' + esc(srvEditTarget.duracion_min) + '"></div>' +
+          '<div class="field"><label>Tarifa (S/)</label><input id="edt-srv-tarifa" class="mono" type="number" step="0.01" min="0" value="' + Number(srvEditTarget.tarifa).toFixed(2) + '"></div>' +
+          '<div class="field"><label>Estado</label><select id="edt-srv-estado"><option value="A"' + (srvEditTarget.estado === "A" ? " selected" : "") + '>A · Activo</option><option value="I"' + (srvEditTarget.estado === "I" ? " selected" : "") + '>I · Inactivo</option></select></div>' +
+          '</div>' +
+          '<div class="btn-row" style="margin-top:10px">' +
+          '<button type="button" id="btn-srv-save" class="btn btn-primary btn-sm">Guardar cambios</button>' +
+          '<button type="button" id="btn-srv-cancel" class="btn btn-sm">Cancelar</button>' +
+          '</div></div>'
+        : "";
 
       var srvFamiliaOptions = getCatalogFamilyOptions(state, state.CATALOGO_SERVICIOS).map(function (opt) {
         return '<option value="' + esc(opt.cod_familia) + '"' + (f.familia === opt.cod_familia ? " selected" : "") + '>' + esc(opt.label) + '</option>';
@@ -1945,6 +2260,7 @@
         '<span class="counter-chip">Mostrando <strong class="mono">' + filtrados.length + '</strong> de <strong class="mono">' + state.CATALOGO_SERVICIOS.length + '</strong> servicios</span>' +
         '</div>' +
         '<div class="card-body">' +
+        editPanelHtml +
         '<div class="filter-bar">' +
         '<div class="field"><label>Familia</label><select id="flt-srv-familia"><option value="">Todas</option>' + srvFamiliaOptions + '</select></div>' +
         '<div class="field"><label>Tipo mant.</label><select id="flt-srv-tipo"><option value="">Todos</option><option value="P"' + (f.tipo === "P" ? " selected" : "") + '>P · Preventivo</option><option value="C"' + (f.tipo === "C" ? " selected" : "") + '>C · Correctivo</option><option value="E"' + (f.tipo === "E" ? " selected" : "") + '>E · Emergencia</option></select></div>' +
@@ -1955,7 +2271,7 @@
         (filtrados.length === 0
           ? '<div class="empty-state">No hay servicios que coincidan con los filtros actuales.</div>'
           : '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
-            '<th>cod_serv</th><th>desc_serv</th><th>cod_familia</th><th>cod_tipo_mant</th><th>cod_esp</th><th>cod_protocolo</th><th>métrica</th><th class="num">duracion_min</th><th class="num">tarifa</th><th>estado</th><th>Origen</th>' +
+            '<th>cod_serv</th><th>desc_serv</th><th>cod_familia</th><th>cod_tipo_mant</th><th>cod_esp</th><th>cod_protocolo</th><th>métrica</th><th class="num">duracion_min</th><th class="num">tarifa</th><th>estado</th><th>Origen</th><th>Acciones</th>' +
             '</tr></thead><tbody>' + rows + '</tbody></table></div>') +
         '</div></div>';
 
@@ -1973,6 +2289,53 @@
         }
       };
       document.getElementById("btn-srv-clear").onclick = function () { ui.filtrosServicios = { familia: "", tipo: "", estado: "", codigo: "" }; renderCatalogos(); };
+
+      var editBtns = body.querySelectorAll(".btn-srv-edit");
+      for (var eb = 0; eb < editBtns.length; eb++) {
+        editBtns[eb].onclick = function () {
+          ui.servicioEditando = this.getAttribute("data-serv");
+          renderCatalogos();
+        };
+      }
+      var toggleBtns = body.querySelectorAll(".btn-srv-toggle");
+      for (var tb = 0; tb < toggleBtns.length; tb++) {
+        toggleBtns[tb].onclick = function () {
+          var code = this.getAttribute("data-serv");
+          var next = this.getAttribute("data-next");
+          var resT = toggleServiceStatus(code, next);
+          if (!resT.ok) showToast(resT.error, "danger");
+          else {
+            if (ui.servicioEditando === code && next === "I") ui.servicioEditando = null;
+            showToast("Servicio " + code + (next === "I" ? " dado de baja lógica (I)." : " reactivado (A)."), next === "I" ? "warn" : "ok");
+          }
+          renderAll();
+        };
+      }
+      if (srvEditTarget) {
+        document.getElementById("btn-srv-save").onclick = function () {
+          var resU = updateService({
+            cod_serv: srvEditTarget.cod_serv,
+            desc_serv: document.getElementById("edt-srv-desc").value,
+            cod_tipo_mant: document.getElementById("edt-srv-tipo").value,
+            unidad_metrica: document.getElementById("edt-srv-um").value,
+            valor_metrica: document.getElementById("edt-srv-vm").value,
+            duracion_min: document.getElementById("edt-srv-dur").value,
+            tarifa: document.getElementById("edt-srv-tarifa").value,
+            estado: document.getElementById("edt-srv-estado").value
+          });
+          if (!resU.ok) {
+            showToast(resU.error, "danger");
+          } else {
+            ui.servicioEditando = null;
+            showToast("Servicio " + srvEditTarget.cod_serv + " actualizado.", "ok");
+          }
+          renderAll();
+        };
+        document.getElementById("btn-srv-cancel").onclick = function () {
+          ui.servicioEditando = null;
+          renderCatalogos();
+        };
+      }
     } else if (ui.catalogosTab === "repuestos") {
       var fr = ui.filtrosRepuestos;
       var repFiltrados = state.CATALOGO_REPUESTOS.filter(function (r) {
@@ -2158,8 +2521,8 @@
         '<tr class="clickable' + (selected ? ' selected' : '') + (esNuevo ? ' row-highlight' : '') + '" data-lote="' + esc(l.cod_lote) + '">' +
         '<td class="mono strong">' + esc(l.cod_lote) + '</td>' +
         '<td class="mono">' + esc(l.cod_serv) + '</td>' +
-        '<td class="mono">' + esc(l.fecha) + '</td>' +
-        '<td class="mono">' + formatHourRange(l.hora_inicio, l.hora_fin) + '</td>' +
+        '<td class="mono">' + esc(formatDateDisplay(l.fecha)) + '</td>' +
+        '<td class="mono">' + formatHourRangeDisplay(l.hora_inicio, l.hora_fin) + '</td>' +
         '<td class="num strong">' + l.tot_prog + '</td>' +
         '<td class="num">' + l.tot_res + '</td>' +
         '<td class="num">' + l.tot_vend + '</td>' +
@@ -2176,26 +2539,23 @@
       ? state.MAESTRA_TICKETS.filter(function (t) { return t.cod_lote === ui.batchLoteSeleccionado; })
       : state.MAESTRA_TICKETS;
 
-    var lastMovMapBatch = getLastTicketMovementMap(state);
     var ticketRows = ticketsFiltrados.map(function (t) {
       var esNuevo = corrida && corrida.tickets_generados.indexOf(t.cod_ticket) !== -1;
       var estBadge = t.estado_ticket === "D" ? "badge-ok" : t.estado_ticket === "R" ? "badge-warn" : t.estado_ticket === "E" ? "badge-neutral" : "badge-info";
       var etapaTxt = t.etapas_programadas && t.etapas_programadas.length
-        ? '<div class="subtle">' + t.etapas_programadas.map(function (e) { return esc(e.cod_isla + "·" + e.cod_tecnico + " (" + e.hora_inicio + "–" + e.hora_fin + ")"); }).join(" → ") + '</div>'
+        ? '<div class="subtle">' + t.etapas_programadas.map(function (e) { return esc(e.cod_isla + "·" + e.cod_tecnico + " (" + formatTimeDisplay(e.hora_inicio) + "–" + formatTimeDisplay(e.hora_fin) + ")"); }).join(" → ") + '</div>'
         : '';
-      var commB = getTicketCommercialInfo(state, t.cod_lote, t.cod_ticket, lastMovMapBatch);
       return (
         '<tr class="' + (esNuevo ? 'row-highlight' : '') + '">' +
         '<td class="mono">' + esc(t.cod_lote) + '</td>' +
         '<td class="mono strong">' + esc(t.cod_ticket) + '</td>' +
         '<td class="mono">' + esc(t.ruta_islas || t.cod_isla) + etapaTxt + '</td>' +
         '<td class="mono">' + esc(t.ruta_tecnicos || t.cod_tecnico) + '</td>' +
-        '<td class="mono">' + esc(t.fecha) + '</td>' +
-        '<td class="mono">' + formatHourRange(t.hora_inicio, t.hora_fin) + '</td>' +
+        '<td class="mono">' + esc(formatDateDisplay(t.fecha)) + '</td>' +
+        '<td class="mono">' + formatHourRangeDisplay(t.hora_inicio, t.hora_fin) + '</td>' +
         '<td><span class="badge ' + (t.tip_cola === "E" ? "badge-danger" : t.tip_cola === "P" ? "badge-info" : "badge-neutral") + '">' + esc(t.tip_cola) + '</span></td>' +
         '<td><span class="badge ' + estBadge + '">' + esc(t.estado_ticket) + '</span></td>' +
         '<td>' + esc(t.maquinaria_herramienta || "—") + '</td>' +
-        '<td class="mono">' + (commB.activo ? esc(commB.tipo_doc + "-" + commB.cod_cliente + " / " + commB.nro_serie) : '<span class="subtle">Sin vínculo vigente</span>') + '</td>' +
         '</tr>'
       );
     }).join("");
@@ -2204,7 +2564,7 @@
     if (corrida) {
       var exclHtml = corrida.excluidos.length
         ? '<ul>' + corrida.excluidos.map(function (ex) {
-          return '<li><span class="mono">' + esc(ex.slot || "") + '</span> ' + (ex.fecha ? '<span class="mono">' + esc(ex.fecha) + '</span> ' : '') + esc(ex.motivo) + '</li>';
+          return '<li><span class="mono">' + esc(ex.slot || "") + '</span> ' + (ex.fecha ? '<span class="mono">' + esc(formatDateDisplay(ex.fecha)) + '</span> ' : '') + esc(ex.motivo) + '</li>';
         }).join("") + '</ul>'
         : '<div class="subtle">Sin exclusiones ni conflictos de superposición en el rango ejecutado.</div>';
 
@@ -2236,15 +2596,15 @@
 
     body.innerHTML =
       '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Parámetros de corrida Batch</h3><span class="subtle">Verifica ausencia de superposición de islas/técnicos y disponibilidad por etapa (multi-isla)</span></div>' +
+      '<div class="card-header"><h3 class="card-title">Parámetros de corrida Batch</h3><span class="subtle">Valida capacidad, islas y técnicos por etapa</span></div>' +
       '<div class="card-body">' +
       '<div class="form-grid">' +
-      '<div class="field"><label>fecha_proceso</label><input id="batch-fec-proc" class="mono" type="text" maxlength="8" value="' + esc(bf.fecha_proceso) + '"></div>' +
-      '<div class="field"><label>fecha_inicio</label><input id="batch-fec-ini" class="mono" type="text" maxlength="8" value="' + esc(bf.fecha_inicio) + '"></div>' +
-      '<div class="field"><label>fecha_fin</label><input id="batch-fec-fin" class="mono" type="text" maxlength="8" value="' + esc(bf.fecha_fin) + '"></div>' +
-      '<div class="field"><label>Servicio (opcional)</label><select id="batch-serv">' +
+      '<div class="field"><label>Fecha proceso</label><input id="batch-fec-proc" class="mono" type="text" maxlength="10" value="' + esc(formatDateDisplay(bf.fecha_proceso)) + '"></div>' +
+      '<div class="field"><label>Fecha inicio</label><input id="batch-fec-ini" class="mono" type="text" maxlength="10" value="' + esc(formatDateDisplay(bf.fecha_inicio)) + '"></div>' +
+      '<div class="field"><label>Fecha fin</label><input id="batch-fec-fin" class="mono" type="text" maxlength="10" value="' + esc(formatDateDisplay(bf.fecha_fin)) + '"></div>' +
+      '<div class="field"><label>Servicio activo (opcional)</label><select id="batch-serv">' +
       '<option value="">Todos</option>' +
-      state.CATALOGO_SERVICIOS.map(function (s) {
+      state.CATALOGO_SERVICIOS.filter(function (s) { return s.estado === "A"; }).map(function (s) {
         return '<option value="' + esc(s.cod_serv) + '"' + (bf.cod_serv === s.cod_serv ? " selected" : "") + '>' + esc(s.cod_serv + " · " + s.desc_serv) + '</option>';
       }).join("") +
       '</select></div>' +
@@ -2257,29 +2617,29 @@
       '</div>' +
       '<div class="btn-row" style="margin-top:12px">' +
       '<button type="button" id="btn-run-batch" class="btn btn-primary">Ejecutar generación Batch</button>' +
-      '<button type="button" id="btn-batch-rango-pdf" class="btn btn-sm">Probar rango 20261005–20261027</button>' +
+      '<button type="button" id="btn-batch-rango-pdf" class="btn btn-sm">Rango 05/10/2026–27/10/2026</button>' +
       '</div>' +
       '</div></div>' +
       corridaHtml +
       '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">MAESTRA_LOTE_TICKETS</h3><span class="subtle">Haz clic en un lote para filtrar sus tickets</span></div>' +
+      '<div class="card-header"><h3 class="card-title">Lotes y capacidad programada</h3><span class="subtle">Haz clic en un lote para filtrar sus tickets</span></div>' +
       '<div class="card-body"><div class="table-wrap"><table class="compact-table"><thead><tr>' +
       '<th>cod_lote</th><th>cod_serv</th><th>fecha</th><th>horario</th><th class="num">tot_prog</th><th class="num">tot_res</th><th class="num">tot_vend</th><th class="num">tot_disp</th><th class="num">tot_canc</th><th class="num">tot_ejec</th><th>estado</th><th>Origen / Nota</th>' +
       '</tr></thead><tbody>' + loteRows + '</tbody></table></div></div></div>' +
       '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">MAESTRA_TICKETS</h3>' +
+      '<div class="card-header"><h3 class="card-title">Tickets generados y recursos asignados</h3>' +
       '<div class="btn-row">' +
       '<span class="counter-chip">' + (ui.batchLoteSeleccionado ? ('Filtro lote: <strong class="mono">' + esc(ui.batchLoteSeleccionado) + '</strong> (' + ticketsFiltrados.length + ')') : ('Total tickets: <strong class="mono">' + ticketsFiltrados.length + '</strong>')) + '</span>' +
       (ui.batchLoteSeleccionado ? '<button type="button" id="btn-clear-lote-filter" class="btn btn-sm">Ver todos</button>' : '') +
       '</div></div>' +
       '<div class="card-body"><div class="table-wrap"><table class="compact-table"><thead><tr>' +
-      '<th>cod_lote</th><th>cod_ticket</th><th>isla / ruta etapas</th><th>cod_tecnico</th><th>fecha</th><th>horario</th><th>tip_cola</th><th>estado_ticket</th><th>maquinaria / herramienta</th><th>Asignación comercial</th>' +
+      '<th>cod_lote</th><th>cod_ticket</th><th>isla / ruta etapas</th><th>cod_tecnico</th><th>fecha</th><th>horario</th><th>tip_cola</th><th>estado_ticket</th><th>maquinaria / herramienta</th>' +
       '</tr></thead><tbody>' + ticketRows + '</tbody></table></div></div></div>';
 
     document.getElementById("btn-run-batch").onclick = function () {
-      ui.batchForm.fecha_proceso = document.getElementById("batch-fec-proc").value.trim();
-      ui.batchForm.fecha_inicio = document.getElementById("batch-fec-ini").value.trim();
-      ui.batchForm.fecha_fin = document.getElementById("batch-fec-fin").value.trim();
+      ui.batchForm.fecha_proceso = normalizeDateInput(document.getElementById("batch-fec-proc").value);
+      ui.batchForm.fecha_inicio = normalizeDateInput(document.getElementById("batch-fec-ini").value);
+      ui.batchForm.fecha_fin = normalizeDateInput(document.getElementById("batch-fec-fin").value);
       ui.batchForm.cod_serv = document.getElementById("batch-serv").value;
       ui.batchForm.tip_cola = document.getElementById("batch-cola").value;
       var res = runBatch(ui.batchForm);
@@ -2315,7 +2675,7 @@
     }
   }
 
-  // --- 3. Venta y reserva online (Punto 1 + Punto 4 + Punto 6) ---
+  // --- 3. Venta y reserva online ---
   function invalidateQuoteStrict() {
     var v = ui.venta;
     if (!v.cotizacion) return;
@@ -2387,8 +2747,8 @@
             return (
               '<tr>' +
               '<td class="mono strong">' + esc(l.cod_lote) + '</td>' +
-              '<td class="mono">' + esc(l.fecha) + '</td>' +
-              '<td class="mono">' + formatHourRange(l.hora_inicio, l.hora_fin) + '</td>' +
+              '<td class="mono">' + esc(formatDateDisplay(l.fecha)) + '</td>' +
+              '<td class="mono">' + formatHourRangeDisplay(l.hora_inicio, l.hora_fin) + '</td>' +
               '<td class="num strong">' + l.tot_disp + '</td>' +
               '<td>' + (item.coincide_fecha ? '<span class="badge badge-ok">Fecha deseada</span>' : '<span class="badge badge-info">Alternativa disponible</span>') + '</td>' +
               '<td><button type="button" class="btn btn-primary btn-sm btn-reservar-lote" data-lote="' + esc(l.cod_lote) + '"' + (v.cotizacionInvalida ? ' disabled' : '') + '>Reservar primer D</button></td>' +
@@ -2413,7 +2773,7 @@
         '<div class="kv-item"><span class="kv-label">Tarifa</span><span class="kv-val mono strong">' + esc(formatMoney(q.servicio.tarifa)) + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">Duración</span><span class="kv-val mono strong">' + q.servicio.duracion_min + ' min</span></div>' +
         '</div>' +
-        '<div style="margin-bottom:6px"><strong>Horarios disponibles</strong> <span class="subtle">(fecha deseada: <span class="mono">' + esc(q.fecha_deseada) + '</span>)</span></div>' +
+        '<div style="margin-bottom:6px"><strong>Horarios disponibles</strong> <span class="subtle">(fecha deseada: <span class="mono">' + esc(formatDateDisplay(q.fecha_deseada)) + '</span>)</span></div>' +
         lotesDispHtml +
         '</div></div>';
     }
@@ -2430,7 +2790,7 @@
         '<div class="kv-item"><span class="kv-label">cod_ticket</span><span class="kv-val mono">' + esc(cp.cod_ticket) + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">cod_cta_mto</span><span class="kv-val mono">' + esc(cp.cod_cta_mto) + '</span></div>' +
         '<div class="kv-item"><span class="kv-label">cod_serv / mto_operac</span><span class="kv-val mono strong">' + esc(cp.cod_serv) + ' · ' + esc(formatMoney(cp.mto_operac)) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">fec_mov / hor_mov</span><span class="kv-val mono">' + esc(cp.fec_mov + " " + cp.hor_mov) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Fecha y hora</span><span class="kv-val mono">' + esc(formatDateDisplay(cp.fec_mov) + " " + formatTimeDisplay(cp.hor_mov)) + '</span></div>' +
         '</div></div>';
     }
 
@@ -2547,26 +2907,44 @@
       var ventaServiciosFiltrados = state.CATALOGO_SERVICIOS.filter(function (s) {
         return s.estado === "A" && (!v.cod_familia || s.cod_familia === v.cod_familia);
       });
-      if (ventaServiciosFiltrados.length === 0) {
-        ventaServiciosFiltrados = state.CATALOGO_SERVICIOS.filter(function (s) { return s.estado === "A"; });
-      }
-      if (!ventaServiciosFiltrados.some(function (s) { return s.cod_serv === v.cod_serv; }) && ventaServiciosFiltrados.length > 0) {
-        v.cod_serv = ventaServiciosFiltrados[0].cod_serv;
+      if (!ventaServiciosFiltrados.some(function (s) { return s.cod_serv === v.cod_serv; })) {
+        v.cod_serv = ventaServiciosFiltrados.length > 0 ? ventaServiciosFiltrados[0].cod_serv : "";
       }
 
+      var visorPanelHtml =
+        '<div class="card" id="venta-live-visor">' +
+        '<div class="card-header"><h3 class="card-title">Visor de Tablas en Vivo</h3>' +
+        '<div class="btn-row">' +
+        (hl ? '<span class="badge badge-info">Último cambio: ' + esc(hl.evento) + '</span>' : '') +
+        '<button type="button" id="btn-toggle-live-viewer" class="btn btn-sm">' + (v.liveViewerOpen ? "Ocultar visor" : "Mostrar visor") + '</button>' +
+        '</div></div>' +
+        (v.liveViewerOpen
+          ? '<div class="card-body">' +
+            '<div class="tabs-bar">' +
+            '<button type="button" class="tab-btn ' + (v.liveTab === "lotes" ? "active" : "") + '" data-livetab="lotes">Lotes</button>' +
+            '<button type="button" class="tab-btn ' + (v.liveTab === "tickets" ? "active" : "") + '" data-livetab="tickets">Tickets</button>' +
+            '<button type="button" class="tab-btn ' + (v.liveTab === "movimientos" ? "active" : "") + '" data-livetab="movimientos">BITACORA_MOV_CANAL</button>' +
+            '<button type="button" class="tab-btn ' + (v.liveTab === "cuentas" ? "active" : "") + '" data-livetab="cuentas">CUENTA_MANTENIMIENTO</button>' +
+            '</div>' +
+            liveContent +
+            '</div>'
+          : '') +
+        '</div>';
+
       body.innerHTML =
-      '<div class="split-layout">' +
+      '<div class="split-layout' + (v.liveViewerOpen ? '' : ' live-collapsed') + '">' +
       '<div>' +
       '<div class="card">' +
       '<div class="card-header"><h3 class="card-title">Canal y cotización</h3>' +
+      '<div class="btn-row">' +
       '<div class="counter-chip">Siguiente correlativo libre: <strong class="mono">' + (libre ? esc(libre.cod_canal + "-" + libre.corr) : "Agotado") + '</strong></div>' +
-      '</div>' +
+      '</div></div>' +
       '<div class="card-body">' +
       '<div class="btn-row" style="margin-bottom:10px">' +
-      '<span class="subtle">Atajos de prueba:</span>' +
+      '<span class="subtle">Atajos:</span>' +
       '<button type="button" id="btn-preset-fiel" class="btn btn-sm">Cliente fiel 45892134</button>' +
       '<button type="button" id="btn-preset-nuevo" class="btn btn-sm">Cliente nuevo 10984312</button>' +
-      '<button type="button" id="btn-preset-diag" class="btn btn-sm">Falla desconocida (SRV003)</button>' +
+      '<button type="button" id="btn-preset-diag" class="btn btn-sm">Diagnóstico (SRV003)</button>' +
       '</div>' +
       '<div class="form-grid">' +
       '<div class="field"><label>Canal activo</label><select id="venta-canal">' +
@@ -2576,11 +2954,13 @@
       '</select></div>' +
       '<div class="field"><label>tipo_doc</label><select id="venta-tipodoc"><option value="01"' + (v.tipo_doc === "01" ? " selected" : "") + '>01 · DNI (8 dígitos)</option><option value="06"' + (v.tipo_doc === "06" ? " selected" : "") + '>06 · RUC (11 dígitos)</option></select></div>' +
       '<div class="field"><label>cod_cliente</label><input id="venta-cliente" class="mono" type="text" value="' + esc(v.cod_cliente) + '"></div>' +
-      '<div class="field"><label>fecha_deseada</label><input id="venta-fecha" class="mono" type="text" maxlength="8" value="' + esc(v.fecha_deseada) + '"></div>' +
+      '<div class="field"><label>Fecha deseada</label><input id="venta-fecha" class="mono" type="text" maxlength="10" value="' + esc(formatDateDisplay(v.fecha_deseada)) + '"></div>' +
       '<div class="field"><label>Servicio</label><select id="venta-serv">' +
-      ventaServiciosFiltrados.map(function (s) {
-        return '<option value="' + esc(s.cod_serv) + '"' + (v.cod_serv === s.cod_serv ? " selected" : "") + '>' + esc(s.cod_serv + " · " + s.desc_serv) + '</option>';
-      }).join("") +
+      (ventaServiciosFiltrados.length > 0
+        ? ventaServiciosFiltrados.map(function (s) {
+          return '<option value="' + esc(s.cod_serv) + '"' + (v.cod_serv === s.cod_serv ? " selected" : "") + '>' + esc(s.cod_serv + " · " + s.desc_serv) + '</option>';
+        }).join("")
+        : '<option value="">Sin servicios activos para esta familia</option>') +
       '</select></div>' +
       '<div class="field"><label>' + (tieneSelectorEquipos ? 'Equipos registrados del cliente (nro_serie)' : 'nro_serie (equipo)') + '</label>' +
       (tieneSelectorEquipos
@@ -2632,23 +3012,14 @@
       '</div></div>' +
       '</div>' +
       '<div>' +
-      '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Visor de Tablas en Vivo</h3>' +
-      (hl ? '<span class="badge badge-info">Último cambio: ' + esc(hl.evento) + '</span>' : '') +
-      '</div>' +
-      '<div class="card-body">' +
-      '<div class="tabs-bar">' +
-      '<button type="button" class="tab-btn ' + (v.liveTab === "lotes" ? "active" : "") + '" data-livetab="lotes">Lotes</button>' +
-      '<button type="button" class="tab-btn ' + (v.liveTab === "tickets" ? "active" : "") + '" data-livetab="tickets">Tickets</button>' +
-      '<button type="button" class="tab-btn ' + (v.liveTab === "movimientos" ? "active" : "") + '" data-livetab="movimientos">BITACORA_MOV_CANAL</button>' +
-      '<button type="button" class="tab-btn ' + (v.liveTab === "cuentas" ? "active" : "") + '" data-livetab="cuentas">CUENTA_MANTENIMIENTO</button>' +
-      '</div>' +
-      liveContent +
-      '</div></div>' +
+      visorPanelHtml +
       '</div>' +
       '</div>';
 
-    // Bind events y control de invalidación en tiempo real (Punto 1)
+    document.getElementById("btn-toggle-live-viewer").onclick = function () {
+      ui.venta.liveViewerOpen = !ui.venta.liveViewerOpen;
+      renderVenta();
+    };
     document.getElementById("venta-canal").onchange = function (e) { ui.venta.canalActivo = e.target.value; renderAll(); };
 
     var renderedClientKey = v.tipo_doc + "|" + v.cod_cliente;
@@ -2657,7 +3028,7 @@
     function onQuoteFieldChange() {
       ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
       ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
-      ui.venta.fecha_deseada = document.getElementById("venta-fecha").value.trim();
+      ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
       ui.venta.cod_serv = document.getElementById("venta-serv").value;
       ui.venta.nro_serie = document.getElementById("venta-serie").value.trim().toUpperCase();
       ui.venta.cod_familia = document.getElementById("venta-familia").value;
@@ -2667,7 +3038,7 @@
     function onClientIdentityChange(restoreClientFocus, cursorPos) {
       ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
       ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
-      ui.venta.fecha_deseada = document.getElementById("venta-fecha").value.trim();
+      ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
       ui.venta.cod_serv = document.getElementById("venta-serv").value;
       ui.venta.cod_familia = document.getElementById("venta-familia").value;
       invalidateQuoteStrict();
@@ -2715,7 +3086,7 @@
           var srvComp = state.CATALOGO_SERVICIOS.find(function (s) {
             return s.estado === "A" && s.cod_familia === ui.venta.cod_familia;
           });
-          if (srvComp) ui.venta.cod_serv = srvComp.cod_serv;
+          ui.venta.cod_serv = srvComp ? srvComp.cod_serv : "";
           renderVenta();
           invalidateQuoteStrict();
         }
@@ -2726,15 +3097,13 @@
     document.getElementById("venta-familia").onchange = function (e) {
       ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
       ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
-      ui.venta.fecha_deseada = document.getElementById("venta-fecha").value.trim();
+      ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
       ui.venta.nro_serie = document.getElementById("venta-serie").value.trim().toUpperCase();
       ui.venta.cod_familia = e.target.value;
       var compatibleSrv = state.CATALOGO_SERVICIOS.find(function (s) {
         return s.estado === "A" && s.cod_familia === ui.venta.cod_familia;
       });
-      if (compatibleSrv) {
-        ui.venta.cod_serv = compatibleSrv.cod_serv;
-      }
+      ui.venta.cod_serv = compatibleSrv ? compatibleSrv.cod_serv : "";
       invalidateQuoteStrict();
       renderVenta();
     };
@@ -2770,7 +3139,7 @@
     document.getElementById("btn-cotizar").onclick = function () {
       ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
       ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
-      ui.venta.fecha_deseada = document.getElementById("venta-fecha").value.trim();
+      ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
       ui.venta.cod_serv = document.getElementById("venta-serv").value;
       ui.venta.nro_serie = document.getElementById("venta-serie").value.trim().toUpperCase();
       ui.venta.cod_familia = document.getElementById("venta-familia").value;
@@ -2863,7 +3232,7 @@
     }
   }
 
-  // --- 4. Trazabilidad en taller (Punto 3 + Punto 6) ---
+  // --- 4. Trazabilidad en taller ---
   function renderTaller() {
     var body = document.getElementById("taller-body");
     if (!body) return;
@@ -3201,18 +3570,22 @@
       var sitClass = r.situacion === "OK" ? "callout-ok" : "callout-danger";
       var sitBadge = r.situacion === "OK" ? "badge-ok" : "badge-danger";
 
+      var ap = r.acumulados_proyectados;
       var clienteBlock = r.cliente
         ? '<div class="kv-grid">' +
-          '<div class="kv-item"><span class="kv-label">Cliente / Doc.</span><span class="kv-val">' + esc(r.cliente.razon_nombre) + ' (<span class="mono">' + esc(r.cliente.tipo_doc + "-" + r.cliente.cod_cliente) + '</span>)</span></div>' +
-          '<div class="kv-item"><span class="kv-label">cat_cliente</span><span class="kv-val mono strong">' + esc(r.cliente.cat_cliente) + '</span></div>' +
-          '<div class="kv-item"><span class="kv-label">monto_total_actual</span><span class="kv-val mono strong">' + esc(formatMoney(r.cliente.monto_total_actual)) + '</span></div>' +
-          '<div class="kv-item"><span class="kv-label">solic / rlz / pend / anu</span><span class="kv-val mono">' + r.cliente.nro_total_serv_solic + ' / ' + r.cliente.nro_total_serv_rlz + ' / ' + r.cliente.nro_total_serv_pend + ' / ' + r.cliente.nro_total_serv_anu + '</span></div>' +
+          '<div class="kv-item"><span class="kv-label">Cliente / Documento</span><span class="kv-val">' + esc(r.cliente.razon_nombre) + ' (<span class="mono">' + esc(r.cliente.tipo_doc + "-" + r.cliente.cod_cliente) + '</span>)</span></div>' +
+          '<div class="kv-item"><span class="kv-label">Categoría</span><span class="kv-val mono strong">' + esc(r.cliente.cat_cliente) + '</span></div>' +
+          '<div class="kv-item"><span class="kv-label">Monto acumulado proyectado</span><span class="kv-val mono strong">' + esc(formatMoney(ap.monto_proyectado)) + '</span><span class="subtle">Base cierre ' + esc(formatDateDisplay(ap.fec_corte_base)) + ': ' + esc(formatMoney(ap.base_monto)) + '</span></div>' +
+          '<div class="kv-item"><span class="kv-label">Servicios proyectados (solic / rlz / pend / anu)</span><span class="kv-val mono strong">' + ap.solic_proyectado + ' / ' + ap.rlz_proyectado + ' / ' + ap.pend_proyectado + ' / ' + ap.anu_proyectado + '</span><span class="subtle">Preconsolidado ' + ap.base_solic + '/' + ap.base_rlz + '/' + ap.base_pend + '/' + ap.base_anu + ' + mov. del día</span></div>' +
           '</div>'
-        : '<div class="subtle">Sin ficha consolidada en MAESTRA_CLIENTES (cliente nuevo o consulta solo por serie sin propietario previo).</div>';
+        : '<div class="kv-grid">' +
+          '<div class="kv-item"><span class="kv-label">Cliente</span><span class="kv-val">Sin ficha preconsolidada en MAESTRA_CLIENTES</span></div>' +
+          '<div class="kv-item"><span class="kv-label">Movimientos del día (monto / solic / pend / anu)</span><span class="kv-val mono">' + esc(formatMoney(ap.monto_proyectado)) + ' · ' + ap.solic_proyectado + ' / ' + ap.pend_proyectado + ' / ' + ap.anu_proyectado + '</span></div>' +
+          '</div>';
 
       var activosBlock = r.activos.length === 0
         ? '<div class="empty-state">Sin activos registrados.</div>'
-        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>nro_serie</th><th>familia</th><th class="num">metrica_acum</th><th>fec_ult_mto</th><th>Condición preventiva</th></tr></thead><tbody>' +
+        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>nro_serie</th><th>familia</th><th class="num">metrica_acum</th><th>Último mto.</th><th>Condición preventiva</th></tr></thead><tbody>' +
           r.activos.map(function (item) {
             var a = item.activo;
             return (
@@ -3220,7 +3593,7 @@
               '<td class="mono strong">' + esc(a.nro_serie) + '</td>' +
               '<td class="mono">' + esc(a.cod_familia) + '</td>' +
               '<td class="num strong">' + a.metrica_acum + ' ' + esc(a.unidad_metrica) + '</td>' +
-              '<td class="mono">' + esc(a.fec_ult_mto) + '</td>' +
+              '<td class="mono">' + esc(formatDateDisplay(a.fec_ult_mto)) + '</td>' +
               '<td>' + (item.preventivo_vencido ? '<span class="badge badge-danger">Preventivo vencido</span>' : '<span class="badge badge-ok">Vigente</span>') + '</td>' +
               '</tr>'
             );
@@ -3229,7 +3602,7 @@
 
       function renderTicketsTable(lista, emptyMsg) {
         if (lista.length === 0) return '<div class="empty-state">' + esc(emptyMsg) + '</div>';
-        return '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_ticket</th><th>lote / serv</th><th>fecha / horario</th><th>serie</th><th>estado / cuenta</th><th>último mov. canal</th><th>etapa / avance</th><th>último sensor</th></tr></thead><tbody>' +
+        return '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_ticket</th><th>lote / serv</th><th>fecha / horario</th><th>hora estimada</th><th>serie</th><th>estado / cuenta</th><th>último mov. canal</th><th>etapa / avance</th><th>último sensor</th></tr></thead><tbody>' +
           lista.map(function (td) {
             var tk = td.ticket;
             var senTxt = td.ultimo_sensor
@@ -3241,7 +3614,8 @@
               '<tr>' +
               '<td class="mono strong">' + esc(tk.cod_ticket) + '</td>' +
               '<td class="mono">' + esc(tk.cod_lote + " · " + (td.servicio ? td.servicio.cod_serv : "")) + '</td>' +
-              '<td class="mono">' + esc(tk.fecha) + ' ' + formatHourRange(tk.hora_inicio, tk.hora_fin) + '</td>' +
+              '<td class="mono">' + esc(formatDateDisplay(tk.fecha)) + ' ' + formatHourRangeDisplay(tk.hora_inicio, tk.hora_fin) + '</td>' +
+              '<td class="mono strong">' + esc(formatTimeDisplay(td.hora_estimada)) + '</td>' +
               '<td class="mono">' + esc(td.nro_serie || "—") + '</td>' +
               '<td><span class="badge ' + (tk.estado_ticket === "R" ? "badge-warn" : tk.estado_ticket === "E" ? "badge-ok" : "badge-info") + '">' + esc(tk.estado_ticket) + '</span><div class="subtle mono">' + esc(ctaTxt) + '</div></td>' +
               '<td class="mono">' + esc(movTxt) + '</td>' +
@@ -3255,15 +3629,15 @@
 
       var ticketsBlock = renderTicketsTable(r.tickets_vigentes, "No hay tickets vigentes (R o V) para esta consulta.");
       var ejecutadosBlock = (r.tickets_ejecutados && r.tickets_ejecutados.length > 0)
-        ? '<div class="card"><div class="card-header"><h3 class="card-title">5. Tickets ejecutados en taller (E)</h3></div><div class="card-body">' +
+        ? '<div class="card"><div class="card-header"><h3 class="card-title">Tickets ejecutados (E)</h3></div><div class="card-body">' +
           renderTicketsTable(r.tickets_ejecutados, "") + '</div></div>'
         : '';
 
       var movBlock = r.movimientos_online.length === 0
-        ? '<div class="subtle">Sin movimientos online del día registrados en BITACORA_MOV_CANAL para este criterio.</div>'
-        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>canal-corr</th><th>estado_trx</th><th>cod_ticket</th><th>nro_serie</th><th class="num">mto_operac</th><th>fec / hor</th></tr></thead><tbody>' +
+        ? '<div class="subtle">Sin movimientos online del día registrados para este criterio.</div>'
+        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>canal-corr</th><th>estado_trx</th><th>cod_ticket</th><th>nro_serie</th><th class="num">mto_operac</th><th>fecha / hora</th></tr></thead><tbody>' +
           r.movimientos_online.map(function (m) {
-            return '<tr><td class="mono">' + esc(m.cod_canal + "-" + m.corr) + '</td><td><span class="badge badge-info">' + esc(m.estado_trx) + ' · Ocupado</span></td><td class="mono">' + esc(m.cod_ticket) + '</td><td class="mono">' + esc(m.nro_serie) + '</td><td class="num">' + esc(formatMoney(m.mto_operac)) + '</td><td class="mono">' + esc(m.fec_mov + " " + m.hor_mov) + '</td></tr>';
+            return '<tr><td class="mono">' + esc(m.cod_canal + "-" + m.corr) + '</td><td><span class="badge badge-info">' + esc(m.estado_trx) + ' · Ocupado</span></td><td class="mono">' + esc(m.cod_ticket) + '</td><td class="mono">' + esc(m.nro_serie) + '</td><td class="num">' + esc(formatMoney(m.mto_operac)) + '</td><td class="mono">' + esc(formatDateDisplay(m.fec_mov) + " " + formatTimeDisplay(m.hor_mov)) + '</td></tr>';
           }).join("") +
           '</tbody></table></div>';
 
@@ -3276,12 +3650,12 @@
           ? '<ul style="margin:6px 0 0 18px">' + r.motivos_alerta.map(function (m) { return '<li>' + esc(m) + '</li>'; }).join("") + '</ul>'
           : '<div style="margin-top:4px">Sin incidencias ni preventivos vencidos detectados.</div>') +
         '</div>' +
-        '<div class="card"><div class="card-header"><h3 class="card-title">1. Ficha preconsolidada del cliente (Batch nocturno)</h3></div><div class="card-body">' + clienteBlock + '</div></div>' +
+        '<div class="card"><div class="card-header"><h3 class="card-title">Ficha del cliente (corte nocturno + movimientos del día)</h3></div><div class="card-body">' + clienteBlock + '</div></div>' +
         '<div class="grid-2">' +
-        '<div class="card"><div class="card-header"><h3 class="card-title">2. Activos del cliente</h3></div><div class="card-body">' + activosBlock + '</div></div>' +
-        '<div class="card"><div class="card-header"><h3 class="card-title">3. Movimientos online del día (BITACORA_MOV_CANAL)</h3></div><div class="card-body">' + movBlock + '</div></div>' +
+        '<div class="card"><div class="card-header"><h3 class="card-title">Equipos registrados</h3></div><div class="card-body">' + activosBlock + '</div></div>' +
+        '<div class="card"><div class="card-header"><h3 class="card-title">Movimientos del día</h3></div><div class="card-body">' + movBlock + '</div></div>' +
         '</div>' +
-        '<div class="card"><div class="card-header"><h3 class="card-title">4. Tickets vigentes (R / V) por último movimiento en BITACORA_MOV_CANAL</h3></div><div class="card-body">' + ticketsBlock + '</div></div>' +
+        '<div class="card"><div class="card-header"><h3 class="card-title">Tickets vigentes (R / V)</h3></div><div class="card-body">' + ticketsBlock + '</div></div>' +
         ejecutadosBlock;
     }
 
@@ -3360,62 +3734,87 @@
     var body = document.getElementById("indicadores-body");
     if (!body) return;
     var ind = ui.indicadores;
+    var periodosDisp = getAvailableKpiPeriods(state);
+    if (periodosDisp.length > 0 && periodosDisp.indexOf(ind.periodo) === -1) {
+      ind.periodo = periodosDisp[0];
+    }
     var kpi = getKpiData(ind.periodo);
-    var hist = kpi.historico;
 
     var tabHtml = "";
-    if (!hist) {
-      tabHtml = '<div class="empty-state">No hay histórico Batch cargado para el periodo ' + esc(ind.periodo) + '.</div>';
-    } else if (ind.tab === "tiempo") {
-      var tp = hist.tiempo;
-      tabHtml =
-        '<div class="callout callout-warn"><strong>HIST_KPI_TIEMPO (Pendiente validar):</strong> ' + esc(tp.nota) + '</div>' +
-        '<div class="stat-grid">' +
-        '<div class="stat-box"><div class="stat-label">Cerrados totales</div><div class="stat-value mono">Pendiente</div></div>' +
-        '<div class="stat-box"><div class="stat-label">Dentro de duracion_min</div><div class="stat-value mono">Pendiente</div></div>' +
-        '<div class="stat-box"><div class="stat-label">Fuera de duracion_min</div><div class="stat-value mono">Pendiente</div></div>' +
-        '</div>' +
-        '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">duracion_min</th><th class="num">Dentro</th><th class="num">Fuera</th><th class="num">% Cumpl.</th><th>Rango / Decisión</th></tr></thead><tbody>' +
-        tp.filas.map(function (f) {
-          return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.duracion_min + ' min</td><td class="num muted">Pendiente</td><td class="num muted">Pendiente</td><td class="num muted">Pendiente</td><td><span class="badge badge-pending">' + esc(f.decision) + '</span></td></tr>';
-        }).join("") +
-        '</tbody></table></div>';
+    if (ind.tab === "tiempo") {
+      var tp = kpi.tiempo;
+      if (!tp || !Array.isArray(tp.filas) || tp.filas.length === 0) {
+        tabHtml =
+          '<div class="empty-state"><strong>Sin datos históricos para este periodo</strong>' +
+          '<div class="subtle" style="margin-top:6px">HIST_KPI_TIEMPO aún no cuenta con cifras ni rangos oficiales de PC4 confirmados para el periodo ' + esc(formatPeriodDisplay(ind.periodo)) + '.</div>' +
+          '</div>';
+      } else {
+        var tpCtrl = tp.control || {};
+        tabHtml =
+          '<div class="callout callout-info">' +
+          (tp.formula ? '<strong>Fórmula:</strong> <span class="mono">' + esc(tp.formula) + '</span> · ' : '') +
+          '<strong>Rangos:</strong> ' + esc(tp.rangos || "Por definir") +
+          '</div>' +
+          '<div class="stat-grid">' +
+          '<div class="stat-box"><div class="stat-label">Cuadro de control</div><div class="stat-value mono">' + (tpCtrl.cerrados_totales !== undefined && tpCtrl.cerrados_totales !== null ? tpCtrl.cerrados_totales : 0) + ' = ' + (tpCtrl.dentro_duracion || 0) + ' + ' + (tpCtrl.fuera_duracion || 0) + '</div><div class="subtle">cerrados = dentro + fuera</div></div>' +
+          '</div>' +
+          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">duracion_min</th><th class="num">Dentro</th><th class="num">Fuera</th><th class="num">% Cumpl.</th><th>Nivel</th><th>Decisión gerencial</th></tr></thead><tbody>' +
+          tp.filas.map(function (f) {
+            var bCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : f.nivel === "Bajo" ? "badge-danger" : "badge-pending";
+            return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.duracion_min + ' min</td><td class="num">' + (f.dentro_tiempo !== null && f.dentro_tiempo !== undefined ? f.dentro_tiempo : "—") + '</td><td class="num">' + (f.fuera_tiempo !== null && f.fuera_tiempo !== undefined ? f.fuera_tiempo : "—") + '</td><td class="num strong">' + esc(formatPct(f.porcentaje)) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel || "—") + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
+          }).join("") +
+          '</tbody></table></div>';
+      }
     } else if (ind.tab === "tecnico") {
-      var tc = hist.tecnico;
-      tabHtml =
-        '<div class="callout callout-info"><strong>Fórmula:</strong> <span class="mono">' + esc(tc.formula) + '</span> · <strong>Rangos:</strong> ' + esc(tc.rangos) + '</div>' +
-        '<div class="stat-grid">' +
-        '<div class="stat-box"><div class="stat-label">Cuadro control lotes/descarga</div><div class="stat-value mono">' + tc.control.descargados + ' = ' + tc.control.excluidos + ' + ' + tc.control.rechazados + ' + ' + tc.control.procesados + '</div><div class="subtle">descargados = excl. + rech. + proc.</div></div>' +
-        '<div class="stat-box"><div class="stat-label">Cuadro control acciones</div><div class="stat-value mono">' + tc.control.acciones_totales + ' = ' + tc.control.realizadas + ' + ' + tc.control.fallidas + '</div><div class="subtle">acciones = realizadas + fallidas</div></div>' +
-        '</div>' +
-        '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_tecnico</th><th>Técnico</th><th class="num">Realizadas</th><th class="num">Fallidas</th><th class="num">Efectividad</th><th>Nivel</th></tr></thead><tbody>' +
-        tc.filas.map(function (f) {
-          return '<tr><td class="mono strong">' + esc(f.cod_tecnico) + '</td><td>' + esc(f.nom_tecnico) + '</td><td class="num">' + f.realizadas + '</td><td class="num">' + f.fallidas + '</td><td class="num strong">' + esc(formatPct(f.efectividad)) + '</td><td><span class="badge ' + (f.nivel === "Alto" ? "badge-ok" : "badge-warn") + '">' + esc(f.nivel) + '</span></td></tr>';
-        }).join("") +
-        '</tbody></table></div>';
+      var tc = kpi.tecnico;
+      if (!tc || !Array.isArray(tc.filas) || tc.filas.length === 0) {
+        tabHtml = '<div class="empty-state"><strong>Sin datos históricos para este periodo</strong></div>';
+      } else {
+        tabHtml =
+          '<div class="callout callout-info"><strong>Fórmula:</strong> <span class="mono">' + esc(tc.formula) + '</span> · <strong>Rangos:</strong> ' + esc(tc.rangos) + '</div>' +
+          '<div class="stat-grid">' +
+          '<div class="stat-box"><div class="stat-label">Cuadro control lotes/descarga</div><div class="stat-value mono">' + tc.control.descargados + ' = ' + tc.control.excluidos + ' + ' + tc.control.rechazados + ' + ' + tc.control.procesados + '</div><div class="subtle">descargados = excl. + rech. + proc.</div></div>' +
+          '<div class="stat-box"><div class="stat-label">Cuadro control acciones</div><div class="stat-value mono">' + tc.control.acciones_totales + ' = ' + tc.control.realizadas + ' + ' + tc.control.fallidas + '</div><div class="subtle">acciones = realizadas + fallidas</div></div>' +
+          '</div>' +
+          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_tecnico</th><th>Técnico</th><th class="num">Realizadas</th><th class="num">Fallidas</th><th class="num">Efectividad</th><th>Nivel</th><th>Decisión gerencial</th></tr></thead><tbody>' +
+          tc.filas.map(function (f) {
+            var tCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : "badge-danger";
+            return '<tr><td class="mono strong">' + esc(f.cod_tecnico) + '</td><td>' + esc(f.nom_tecnico) + '</td><td class="num">' + f.realizadas + '</td><td class="num">' + f.fallidas + '</td><td class="num strong">' + esc(formatPct(f.efectividad)) + '</td><td><span class="badge ' + tCls + '">' + esc(f.nivel) + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
+          }).join("") +
+          '</tbody></table></div>';
+      }
     } else {
-      var cp = hist.capacidad;
-      tabHtml =
-        '<div class="callout callout-info"><strong>Fórmula:</strong> <span class="mono">' + esc(cp.formula) + '</span> · <strong>Rangos:</strong> ' + esc(cp.rangos) + '</div>' +
-        '<div class="stat-grid">' +
-        '<div class="stat-box"><div class="stat-label">Cuadro control lotes</div><div class="stat-value mono">' + cp.control.lotes_totales + ' = ' + cp.control.lotes_excluidos + ' + ' + cp.control.lotes_rechazados + ' + ' + cp.control.lotes_procesados + '</div><div class="subtle">lotes = excl. + rech. + proc.</div></div>' +
-        '<div class="stat-box"><div class="stat-label">Cuadro control tickets</div><div class="stat-value mono">' + cp.control.programados_totales + ' = ' + cp.control.ejecutados_totales + ' + ' + cp.control.no_ejecutados_totales + '</div><div class="subtle">programados = ejecutados + no ejecutados</div></div>' +
-        '</div>' +
-        '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">Ejecutados</th><th class="num">Programados</th><th class="num">Aprovechamiento</th><th>Nivel</th></tr></thead><tbody>' +
-        cp.filas.map(function (f) {
-          var bCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : "badge-danger";
-          return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.ejecutados + '</td><td class="num">' + f.programados + '</td><td class="num strong">' + esc(formatPct(f.aprovechamiento)) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel) + '</span></td></tr>';
-        }).join("") +
-        '</tbody></table></div>';
+      var cp = kpi.capacidad;
+      if (!cp || !Array.isArray(cp.filas) || cp.filas.length === 0) {
+        tabHtml = '<div class="empty-state"><strong>Sin datos históricos para este periodo</strong></div>';
+      } else {
+        tabHtml =
+          '<div class="callout callout-info"><strong>Fórmula:</strong> <span class="mono">' + esc(cp.formula) + '</span> · <strong>Rangos:</strong> ' + esc(cp.rangos) + '</div>' +
+          '<div class="stat-grid">' +
+          '<div class="stat-box"><div class="stat-label">Cuadro control lotes</div><div class="stat-value mono">' + cp.control.lotes_totales + ' = ' + cp.control.lotes_excluidos + ' + ' + cp.control.lotes_rechazados + ' + ' + cp.control.lotes_procesados + '</div><div class="subtle">lotes = excl. + rech. + proc.</div></div>' +
+          '<div class="stat-box"><div class="stat-label">Cuadro control tickets</div><div class="stat-value mono">' + cp.control.programados_totales + ' = ' + cp.control.ejecutados_totales + ' + ' + cp.control.no_ejecutados_totales + '</div><div class="subtle">programados = ejecutados + no ejecutados</div></div>' +
+          '</div>' +
+          '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_serv</th><th>Servicio</th><th class="num">Ejecutados</th><th class="num">Programados</th><th class="num">Aprovechamiento</th><th>Nivel</th><th>Decisión gerencial</th></tr></thead><tbody>' +
+          cp.filas.map(function (f) {
+            var bCls = f.nivel === "Alto" ? "badge-ok" : f.nivel === "Medio" ? "badge-warn" : "badge-danger";
+            return '<tr><td class="mono strong">' + esc(f.cod_serv) + '</td><td>' + esc(f.desc_serv) + '</td><td class="num">' + f.ejecutados + '</td><td class="num">' + f.programados + '</td><td class="num strong">' + esc(formatPct(f.aprovechamiento)) + '</td><td><span class="badge ' + bCls + '">' + esc(f.nivel) + '</span></td><td>' + esc(f.decision || "—") + '</td></tr>';
+          }).join("") +
+          '</tbody></table></div>';
+      }
     }
 
-    var sv = kpi.sesion_viva;
+    var periodoOptsHtml = periodosDisp.length > 0
+      ? periodosDisp.map(function (p) {
+        return '<option value="' + esc(p) + '"' + (ind.periodo === p ? " selected" : "") + '>' + esc(formatPeriodDisplay(p) + " (" + p + ")") + '</option>';
+      }).join("")
+      : '<option value="' + esc(ind.periodo) + '">' + esc(formatPeriodDisplay(ind.periodo) + " (" + ind.periodo + ")") + '</option>';
+
     body.innerHTML =
       '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Informe gerencial Batch (histórico mensual)</h3>' +
+      '<div class="card-header"><h3 class="card-title">Dashboard de KPIs mensuales</h3>' +
       '<div class="btn-row">' +
-      '<label class="subtle" for="ind-periodo">Periodo:</label>' +
-      '<select id="ind-periodo" class="mono"><option value="202610"' + (ind.periodo === "202610" ? " selected" : "") + '>202610 (Ref. PDF)</option></select>' +
+      '<label class="subtle" for="ind-periodo">Periodo</label>' +
+      '<select id="ind-periodo" class="mono">' + periodoOptsHtml + '</select>' +
       '</div></div>' +
       '<div class="card-body">' +
       '<div class="tabs-bar">' +
@@ -3424,16 +3823,7 @@
       '<button type="button" class="tab-btn ' + (ind.tab === "capacidad" ? "active" : "") + '" data-indtab="capacidad">Aprovechamiento de capacidad</button>' +
       '</div>' +
       tabHtml +
-      '</div></div>' +
-      '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Visor operativo de la sesión (en vivo, separado del histórico 202610)</h3></div>' +
-      '<div class="card-body">' +
-      '<div class="stat-grid">' +
-      '<div class="stat-box"><div class="stat-label">Lotes en sesión</div><div class="stat-value mono">' + sv.lotes_activos + '</div></div>' +
-      '<div class="stat-box"><div class="stat-label">Programados / Ejecutados (E)</div><div class="stat-value mono">' + sv.tickets_programados + ' / ' + sv.tickets_ejecutados + '</div></div>' +
-      '<div class="stat-box"><div class="stat-label">Acciones taller (R / F)</div><div class="stat-value mono">' + sv.acciones_realizadas + ' / ' + sv.acciones_fallidas + '</div></div>' +
-      '<div class="stat-box"><div class="stat-label">Mov. canal ocupados (estado_trx)</div><div class="stat-value mono">' + sv.movimientos_canal_ocupados + '</div></div>' +
-      '</div></div></div>';
+      '</div></div>';
 
     document.getElementById("ind-periodo").onchange = function (e) { ui.indicadores.periodo = e.target.value; renderIndicadores(); };
     var tabs = body.querySelectorAll("[data-indtab]");
@@ -3446,12 +3836,39 @@
   // Inicialización DOM y API pública
   // ============================================================================
 
+  function setMobileMenuOpen(isOpen) {
+    if (typeof document === "undefined") return;
+    var sidebar = document.getElementById("app-sidebar");
+    var backdrop = document.getElementById("sidebar-backdrop");
+    var toggleBtn = document.getElementById("btn-menu-toggle");
+    if (sidebar && sidebar.classList) sidebar.classList.toggle("open", !!isOpen);
+    if (backdrop && backdrop.classList) backdrop.classList.toggle("open", !!isOpen);
+    if (toggleBtn && typeof toggleBtn.setAttribute === "function") {
+      toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    }
+  }
+
   function bindGlobalEvents() {
+    var menuToggle = document.getElementById("btn-menu-toggle");
+    if (menuToggle) {
+      menuToggle.onclick = function () {
+        var sidebar = document.getElementById("app-sidebar");
+        var isOpen = sidebar && sidebar.classList && sidebar.classList.contains("open");
+        setMobileMenuOpen(!isOpen);
+      };
+    }
+
+    var backdrop = document.getElementById("sidebar-backdrop");
+    if (backdrop) {
+      backdrop.onclick = function () { setMobileMenuOpen(false); };
+    }
+
     var navBtns = document.querySelectorAll("#sidebar-nav .nav-item");
     for (var i = 0; i < navBtns.length; i++) {
       navBtns[i].onclick = function () {
         ui.activeView = this.getAttribute("data-view");
         showToast("", "info");
+        setMobileMenuOpen(false);
         renderAll();
       };
     }
@@ -3487,6 +3904,8 @@
     resetDemo: resetDemo,
     renderAll: renderAll,
     getProtocolDuration: getProtocolDuration,
+    updateService: updateService,
+    toggleServiceStatus: toggleServiceStatus,
     runBatch: runBatch,
     getQuote: getQuote,
     reserveTicket: reserveTicket,
@@ -3498,6 +3917,7 @@
     registerAdditionalFailure: registerAdditionalFailure,
     closeWorkshopTicket: closeWorkshopTicket,
     searchCritical: searchCritical,
+    getAvailableKpiPeriods: getAvailableKpiPeriods,
     getKpiData: getKpiData,
     evaluateSensorRule: evaluateSensorRule
   };
