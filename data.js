@@ -426,7 +426,7 @@
     CATALOGO_PROTOCOLOS: [
       {
         cod_protocolo: "PROT01",
-        nom_protocolo: "Protocolo Cambio de Pantalla",
+        nom_protocolo: "Cambio de Pantalla",
         desc_protocolo: "Desmontaje térmico, reemplazo de módulo OLED y prueba de sellado.",
         estado: "A",
         origen: "PDF",
@@ -471,7 +471,7 @@
       },
       {
         cod_protocolo: "PROT02",
-        nom_protocolo: "Protocolo Cambio de Batería",
+        nom_protocolo: "Cambio de Batería",
         desc_protocolo: "Inspección inicial en ISL1 seguida de microsoldadura y sellado en ISL3.",
         estado: "A",
         origen: "PDF",
@@ -519,7 +519,7 @@
       },
       {
         cod_protocolo: "PROT03",
-        nom_protocolo: "Protocolo Diagnóstico Integral y Calibración",
+        nom_protocolo: " Diagnóstico Integral y Calibración",
         desc_protocolo: "Evaluación integral para equipos sin falla definida o preventivo semestral.",
         estado: "A",
         origen: "PDF",
@@ -552,7 +552,7 @@
       },
       {
         cod_protocolo: "PROT04",
-        nom_protocolo: "Protocolo Emergencia Cortocircuito",
+        nom_protocolo: "Emergencia Cortocircuito",
         desc_protocolo: "Aislamiento de corto en placa y reposición de protección de carga.",
         estado: "A",
         origen: "DEMO",
@@ -585,7 +585,7 @@
       },
       {
         cod_protocolo: "PROTL01",
-        nom_protocolo: "Protocolo Mantenimiento Térmico Laptop",
+        nom_protocolo: "Mantenimiento Térmico Laptop",
         desc_protocolo: "Desarmado, limpieza de ductos/ventiladores, renovación de pasta térmica y prueba bajo carga.",
         estado: "A",
         origen: "DEMO",
@@ -633,7 +633,7 @@
       },
       {
         cod_protocolo: "PROTL02",
-        nom_protocolo: "Protocolo Reballing Chip Gráfico BGA",
+        nom_protocolo: "Reballing Chip Gráfico BGA",
         desc_protocolo: "Desmontaje de placa madre, reballing BGA controlado y validación térmica de video.",
         estado: "A",
         origen: "DEMO",
@@ -681,7 +681,7 @@
       },
       {
         cod_protocolo: "PROTL03",
-        nom_protocolo: "Protocolo Cambio de Teclado Retroiluminado",
+        nom_protocolo: "Cambio de Teclado Retroiluminado",
         desc_protocolo: "Desmontaje superior, reemplazo de teclado retroiluminado en español y prueba de matriz.",
         estado: "A",
         origen: "DEMO",
@@ -729,7 +729,7 @@
       },
       {
         cod_protocolo: "PROTI01",
-        nom_protocolo: "Protocolo Limpieza y Ajuste Mecánico Impresora",
+        nom_protocolo: "Limpieza y Ajuste Mecánico Impresora",
         desc_protocolo: "Mantenimiento preventivo del tren de arrastre, reemplazo de rodillo y calibración mecánica.",
         estado: "A",
         origen: "DEMO",
@@ -777,7 +777,7 @@
       },
       {
         cod_protocolo: "PROTI02",
-        nom_protocolo: "Protocolo Desatasco y Calibración de Inyectores",
+        nom_protocolo: "Desatasco y Calibración de Inyectores",
         desc_protocolo: "Limpieza por ultrasonido/presión, reemplazo de cabezal MicroPiezo si aplica y calibración.",
         estado: "A",
         origen: "DEMO",
@@ -825,7 +825,7 @@
       },
       {
         cod_protocolo: "PROTT01",
-        nom_protocolo: "Protocolo Cambio de Puerto USB-C Tablet",
+        nom_protocolo: "Cambio de Puerto USB-C Tablet",
         desc_protocolo: "Apertura controlada, reemplazo de placa de carga USB-C y verificación eléctrica.",
         estado: "A",
         origen: "DEMO",
@@ -921,7 +921,7 @@
       },
       {
         cod_protocolo: "PROTD01",
-        nom_protocolo: "Protocolo Limpieza Interna y Ventilación PC",
+        nom_protocolo: "Limpieza Interna y Ventilación PC",
         desc_protocolo: "Mantenimiento preventivo anual de gabinete, fuente, ventiladores y flujo de aire.",
         estado: "A",
         origen: "DEMO",
@@ -969,7 +969,7 @@
       },
       {
         cod_protocolo: "PROTD02",
-        nom_protocolo: "Protocolo Cambio de Memoria RAM DDR4",
+        nom_protocolo: "Cambio de Memoria RAM DDR4",
         desc_protocolo: "Diagnóstico de bancos DIMM, instalación de módulo DDR4 8 GB y prueba de memoria.",
         estado: "A",
         origen: "DEMO",
