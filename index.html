@@ -9,49 +9,60 @@
   <script defer src="app.js"></script>
 </head>
 <body>
-  <div class="app-shell">
+  <!-- Pantalla de inicio de sesión (simulación local de demostración) -->
+  <section id="login-screen" class="login-screen" aria-label="Acceso de demostración">
+    <div class="login-card">
+      <div class="login-header">
+        <h1>Sistema de Mantenimiento</h1>
+        <p class="login-subtitle">Módulo Externo · Acceso por perfil</p>
+        <div class="login-demo-badge">Simulación local de demostración (sesión en navegador)</div>
+      </div>
+
+      <form id="login-form" class="login-form" autocomplete="off">
+        <div id="login-error" class="callout callout-danger" hidden></div>
+        <div class="field">
+          <label for="login-user">Usuario</label>
+          <input id="login-user" type="text" placeholder="Ej. gerente, cliente u operario" required>
+        </div>
+        <div class="field">
+          <label for="login-pass">Contraseña</label>
+          <input id="login-pass" type="password" placeholder="Ingresa la contraseña del perfil" required>
+        </div>
+        <button type="submit" id="btn-login-submit" class="btn btn-primary login-submit">Ingresar</button>
+      </form>
+
+      <div class="login-footer-note">
+        <div class="login-note-title">Perfiles habilitados en la demo</div>
+        <ul class="login-profiles-list">
+          <li><strong>Gerente:</strong> Catálogos y parámetros · Clientes y técnicos</li>
+          <li><strong>Cliente (DNI 45892134):</strong> Venta y reserva online · Mis servicios · Consulta crítica</li>
+          <li><strong>Operario:</strong> Visor de tablas en vivo · Monitoreo de técnicos · Trazabilidad en taller</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Aplicación principal (visible solo tras iniciar sesión) -->
+  <div id="app-shell" class="app-shell" hidden>
     <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
     <aside id="app-sidebar" class="sidebar" aria-label="Navegación principal">
       <div class="sidebar-brand">
         <h1>Sistema de Mantenimiento</h1>
-        <p class="brand-sub">Módulo Externo</p>
+        <p class="brand-sub">Módulo Externo · Demo local</p>
       </div>
 
-      <nav class="sidebar-nav" id="sidebar-nav">
-        <button type="button" class="nav-item active" data-view="catalogos">
-          <span>Catálogos y parámetros</span>
-        </button>
-        <button type="button" class="nav-item" data-view="batch">
-          <span>Batch de generación de tickets</span>
-        </button>
-        <button type="button" class="nav-item" data-view="venta">
-          <span>Venta y reserva online</span>
-        </button>
-        <button type="button" class="nav-item" data-view="taller">
-          <span>Trazabilidad en taller</span>
-        </button>
-        <button type="button" class="nav-item" data-view="consulta">
-          <span>Consulta crítica</span>
-        </button>
-        <button type="button" class="nav-item" data-view="indicadores">
-          <span>Indicadores</span>
-        </button>
-      </nav>
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
 
       <div class="sidebar-footer">
         <div class="legend-block">
           <div class="legend-title">Origen de datos</div>
           <div class="legend-row">
             <span class="badge badge-pdf">Ref. PDF</span>
-            <span>Guía del Módulo Externo</span>
+            <span>Diccionario de tablas</span>
           </div>
           <div class="legend-row">
             <span class="badge badge-demo">Demo aux.</span>
             <span>Dato auxiliar de prueba</span>
-          </div>
-          <div class="legend-row">
-            <span class="badge badge-pending">Pendiente validar</span>
-            <span>Por confirmar en diccionario</span>
           </div>
         </div>
       </div>
@@ -62,12 +73,16 @@
         <div class="topbar-leading">
           <button type="button" id="btn-menu-toggle" class="btn btn-sm menu-toggle" aria-controls="app-sidebar" aria-expanded="false">Menú</button>
           <div class="topbar-title-group">
-            <h2 id="view-title">Catálogos y parámetros</h2>
-            <p id="view-subtitle" class="topbar-sub">Servicios, repuestos, protocolos, reglas y políticas</p>
+            <h2 id="view-title">Módulo Externo</h2>
+            <p id="view-subtitle" class="topbar-sub"></p>
           </div>
         </div>
         <div class="topbar-actions">
-          <div class="status-pill">
+          <div class="status-pill" id="topbar-profile-pill">
+            <span class="status-label">Perfil</span>
+            <span id="topbar-profile" class="mono">—</span>
+          </div>
+          <div class="status-pill" id="topbar-corr-pill" hidden>
             <span class="status-label">Corr.</span>
             <span id="topbar-corr" class="mono">0000001</span>
           </div>
@@ -78,14 +93,17 @@
           <button type="button" id="btn-reset-demo" class="btn btn-ghost btn-sm" title="Restaurar estado inicial de la demo">
             Restablecer demo
           </button>
+          <button type="button" id="btn-logout" class="btn btn-sm">
+            Cerrar sesión
+          </button>
         </div>
       </header>
 
       <div id="global-toast" class="toast-region" aria-live="polite"></div>
 
       <main class="content-area">
-        <!-- 1. CATÁLOGOS Y PARÁMETROS -->
-        <section id="view-catalogos" class="view-panel active" aria-labelledby="view-title">
+        <!-- GERENTE -->
+        <section id="view-catalogos" class="view-panel" aria-labelledby="view-title">
           <div class="tabs-bar" id="catalogos-tabs">
             <button type="button" class="tab-btn active" data-tab="servicios">Servicios</button>
             <button type="button" class="tab-btn" data-tab="repuestos">Repuestos</button>
@@ -95,29 +113,34 @@
           <div id="catalogos-body" class="tab-content"></div>
         </section>
 
-        <!-- 2. BATCH DE GENERACIÓN DE TICKETS -->
-        <section id="view-batch" class="view-panel">
-          <div id="batch-body"></div>
+        <section id="view-clientes_tecnicos" class="view-panel">
+          <div id="clientes-tecnicos-body"></div>
         </section>
 
-        <!-- 3. VENTA Y RESERVA ONLINE -->
+        <!-- CLIENTE -->
         <section id="view-venta" class="view-panel">
           <div id="venta-body"></div>
         </section>
 
-        <!-- 4. TRAZABILIDAD EN TALLER -->
-        <section id="view-taller" class="view-panel">
-          <div id="taller-body"></div>
+        <section id="view-mis_servicios" class="view-panel">
+          <div id="mis-servicios-body"></div>
         </section>
 
-        <!-- 5. CONSULTA CRÍTICA -->
         <section id="view-consulta" class="view-panel">
           <div id="consulta-body"></div>
         </section>
 
-        <!-- 6. INDICADORES -->
-        <section id="view-indicadores" class="view-panel">
-          <div id="indicadores-body"></div>
+        <!-- OPERARIO -->
+        <section id="view-visor_vivo" class="view-panel">
+          <div id="visor-vivo-body"></div>
+        </section>
+
+        <section id="view-monitoreo_tecnicos" class="view-panel">
+          <div id="monitoreo-tecnicos-body"></div>
+        </section>
+
+        <section id="view-taller" class="view-panel">
+          <div id="taller-body"></div>
         </section>
       </main>
     </div>

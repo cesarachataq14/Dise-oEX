@@ -2,28 +2,97 @@
   "use strict";
 
   var STORAGE_KEY = "mod_ext_mto_state_v4";
+  var SESSION_KEY = "mod_ext_mto_session_v1";
   var WEB_CANAL_CODE = "CAN1A";
+
+  var DEMO_ACCOUNTS = {
+    gerente: {
+      username: "gerente",
+      password: "GerenteDemo26!",
+      role: "gerente",
+      label: "Gerente",
+      displayName: "Gerente de Operaciones"
+    },
+    cliente: {
+      username: "cliente",
+      password: "ClienteDemo26!",
+      role: "cliente",
+      label: "Cliente",
+      displayName: "Lucía Paredes",
+      tipo_doc: "01",
+      cod_cliente: "45892134"
+    },
+    operario: {
+      username: "operario",
+      password: "OperarioDemo26!",
+      role: "operario",
+      label: "Operario",
+      displayName: "Operario de Taller"
+    }
+  };
+
+  var ROLE_CONFIG = {
+    cliente: {
+      defaultView: "venta",
+      nav: [
+        { view: "venta", label: "Venta y reserva online" },
+        { view: "mis_servicios", label: "Mis servicios" },
+        { view: "consulta", label: "Consulta crítica" }
+      ]
+    },
+    gerente: {
+      defaultView: "catalogos",
+      nav: [
+        { view: "catalogos", label: "Catálogos y parámetros" },
+        { view: "clientes_tecnicos", label: "Clientes y técnicos" }
+      ]
+    },
+    operario: {
+      defaultView: "visor_vivo",
+      nav: [
+        { view: "visor_vivo", label: "Visor de tablas en vivo" },
+        { view: "monitoreo_tecnicos", label: "Monitoreo de técnicos" },
+        { view: "taller", label: "Trazabilidad en taller" }
+      ]
+    }
+  };
 
   var VIEW_META = {
     catalogos: {
       title: "Catálogos y parámetros",
       subtitle: "Servicios, repuestos, protocolos por etapas, reglas y políticas"
     },
-    batch: {
-      title: "Batch de generación de tickets",
-      subtitle: "Generación de lotes y turnos por ventana operativa, isla y técnico"
+    clientes_tecnicos: {
+      title: "Clientes y técnicos",
+      subtitle: "Consulta maestra de MAESTRA_CLIENTES y MAESTRA_TECNICOS"
     },
     venta: {
       title: "Venta y reserva online",
       subtitle: "Cotización de solo lectura, reserva, pago y anulación en línea"
     },
+    mis_servicios: {
+      title: "Mis servicios",
+      subtitle: "Seguimiento de reservas, servicios en proceso y servicios ejecutados"
+    },
     taller: {
       title: "Trazabilidad en taller",
       subtitle: "Registro de acciones, control de sensores, consumo de repuestos y cierre"
     },
+    visor_vivo: {
+      title: "Visor de tablas en vivo",
+      subtitle: "Lotes, tickets, bitácora de movimientos y CUENTA_MANTENIMIENTO en tiempo real"
+    },
+    monitoreo_tecnicos: {
+      title: "Monitoreo de técnicos",
+      subtitle: "Historial operativo por técnico (sin datos personales del cliente)"
+    },
     consulta: {
       title: "Consulta crítica",
-      subtitle: "Estado de cliente, equipos y tickets vigentes en una sola vista"
+      subtitle: "Estado de cuenta, equipos, tickets vigentes y avance en una sola vista"
+    },
+    batch: {
+      title: "Batch de generación de tickets",
+      subtitle: "Generación de lotes y turnos por ventana operativa, isla y técnico"
     },
     indicadores: {
       title: "Indicadores",
@@ -32,14 +101,19 @@
   };
 
   var state = loadState();
+  var currentSession = loadSession();
 
   var ui = {
-    activeView: "catalogos",
+    activeView: currentSession ? ROLE_CONFIG[currentSession.role].defaultView : "login",
     catalogosTab: "servicios",
     filtrosServicios: { familia: "", tipo: "", estado: "", codigo: "" },
     servicioEditando: null,
     filtrosRepuestos: { familia: "", estado: "", texto: "" },
     protocoloSeleccionado: "PROT01",
+    clientesTecnicos: {
+      entidad: "clientes",
+      busqueda: ""
+    },
     batchForm: {
       fecha_proceso: "20261025",
       fecha_inicio: "20261026",
@@ -58,9 +132,17 @@
       cod_familia: "CEL",
       cotizacion: null,
       cotizacionFirma: "",
-      cotizacionInvalida: false,
-      liveViewerOpen: false,
+      cotizacionInvalida: false
+    },
+    misServicios: {
+      ticketSeleccionado: null,
+      filtroEstado: ""
+    },
+    visorVivo: {
       liveTab: "lotes"
+    },
+    monitoreoTecnicos: {
+      cod_tecnico: "100001"
     },
     taller: {
       busqueda: "1000000107",
@@ -222,7 +304,256 @@
       }
     }
 
+    // Migrar técnicos y clientes según Tablas (2).pdf sin duplicar códigos existentes
+    if (!Array.isArray(savedState.RECURSOS_TECNICOS)) {
+      savedState.RECURSOS_TECNICOS = clone(seed.RECURSOS_TECNICOS || []);
+      changed = true;
+    } else if (Array.isArray(seed.RECURSOS_TECNICOS)) {
+      var tecIndex = {};
+      for (var ti = 0; ti < savedState.RECURSOS_TECNICOS.length; ti++) {
+        var existingTec = savedState.RECURSOS_TECNICOS[ti];
+        tecIndex[existingTec.cod_tecnico] = existingTec;
+      }
+      for (var st = 0; st < seed.RECURSOS_TECNICOS.length; st++) {
+        var seedTec = seed.RECURSOS_TECNICOS[st];
+        var savedTec = tecIndex[seedTec.cod_tecnico];
+        if (!savedTec) {
+          savedState.RECURSOS_TECNICOS.push(clone(seedTec));
+          changed = true;
+        } else {
+          var tecFields = ["tipo_tecnico", "fec_ingreso", "tot_serv_realiz", "tot_serv_fall", "fec_ult_act", "nivel"];
+          for (var tf = 0; tf < tecFields.length; tf++) {
+            var fld = tecFields[tf];
+            if (savedTec[fld] === undefined || savedTec[fld] === null || savedTec[fld] === "") {
+              savedTec[fld] = seedTec[fld];
+              changed = true;
+            }
+          }
+          if (!savedTec.nom_tecnico || savedTec.nom_tecnico === "Técnico Sénior E01" || savedTec.nom_tecnico === "Técnico Sénior E02") {
+            savedTec.nom_tecnico = seedTec.nom_tecnico;
+            changed = true;
+          }
+        }
+      }
+    }
+
+    if (!Array.isArray(savedState.MAESTRA_CLIENTES)) {
+      savedState.MAESTRA_CLIENTES = clone(seed.MAESTRA_CLIENTES || []);
+      changed = true;
+    } else if (Array.isArray(seed.MAESTRA_CLIENTES)) {
+      var cliIndex = {};
+      for (var ci = 0; ci < savedState.MAESTRA_CLIENTES.length; ci++) {
+        var savedCli = savedState.MAESTRA_CLIENTES[ci];
+        if (savedCli.monto_total === undefined || savedCli.monto_total === null) {
+          savedCli.monto_total = Number(savedCli.monto_total_actual || 0);
+          changed = true;
+        }
+        cliIndex[savedCli.tipo_doc + "|" + savedCli.cod_cliente] = savedCli;
+      }
+      for (var sc = 0; sc < seed.MAESTRA_CLIENTES.length; sc++) {
+        var seedCli = seed.MAESTRA_CLIENTES[sc];
+        var cliKey = seedCli.tipo_doc + "|" + seedCli.cod_cliente;
+        if (!cliIndex[cliKey]) {
+          savedState.MAESTRA_CLIENTES.push(clone(seedCli));
+          cliIndex[cliKey] = true;
+          changed = true;
+        }
+      }
+    }
+
+    if (Array.isArray(seed.MAESTRA_ACTIVOS) && Array.isArray(savedState.MAESTRA_ACTIVOS)) {
+      var actIndex = {};
+      for (var ai = 0; ai < savedState.MAESTRA_ACTIVOS.length; ai++) {
+        actIndex[savedState.MAESTRA_ACTIVOS[ai].nro_serie] = true;
+      }
+      for (var sa = 0; sa < seed.MAESTRA_ACTIVOS.length; sa++) {
+        if (!actIndex[seed.MAESTRA_ACTIVOS[sa].nro_serie]) {
+          savedState.MAESTRA_ACTIVOS.push(clone(seed.MAESTRA_ACTIVOS[sa]));
+          changed = true;
+        }
+      }
+    }
+
+    // Incorporar lotes/tickets/cuentas/acciones demo nuevos sin duplicar ni colisionar secuencias
+    if (Array.isArray(seed.MAESTRA_LOTE_TICKETS) && Array.isArray(savedState.MAESTRA_LOTE_TICKETS)) {
+      var loteIndex = {};
+      for (var li = 0; li < savedState.MAESTRA_LOTE_TICKETS.length; li++) {
+        loteIndex[savedState.MAESTRA_LOTE_TICKETS[li].cod_lote] = true;
+      }
+      var ticketIndex = {};
+      for (var tki = 0; tki < savedState.MAESTRA_TICKETS.length; tki++) {
+        ticketIndex[savedState.MAESTRA_TICKETS[tki].cod_ticket] = true;
+      }
+      var ctaIndex = {};
+      for (var cti = 0; cti < savedState.CUENTA_MANTENIMIENTO.length; cti++) {
+        ctaIndex[savedState.CUENTA_MANTENIMIENTO[cti].cod_cta_mto] = true;
+      }
+      var prrMax = 0;
+      for (var api = 0; api < savedState.BITACORA_ACCIONES_MTO.length; api++) {
+        prrMax = Math.max(prrMax, parseInt(savedState.BITACORA_ACCIONES_MTO[api].prr, 10) || 0);
+      }
+
+      var demoLoteIds = ["20260004", "20260006"];
+      for (var dl = 0; dl < demoLoteIds.length; dl++) {
+        var dlId = demoLoteIds[dl];
+        var seedLote = seed.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === dlId; });
+        if (!seedLote || loteIndex[dlId]) continue;
+        var seedTk = seed.MAESTRA_TICKETS.find(function (t) { return t.cod_lote === dlId; });
+        var seedCta = seed.CUENTA_MANTENIMIENTO.find(function (c) { return c.cod_lote === dlId; });
+        if (!seedTk || ticketIndex[seedTk.cod_ticket] || (seedCta && ctaIndex[seedCta.cod_cta_mto])) continue;
+
+        savedState.MAESTRA_LOTE_TICKETS.push(clone(seedLote));
+        savedState.MAESTRA_TICKETS.push(clone(seedTk));
+        if (seedCta) {
+          var ctaCopy = clone(seedCta);
+          var seedAccs = (seed.BITACORA_ACCIONES_MTO || []).filter(function (a) { return a.cod_cta_mto === seedCta.cod_cta_mto; });
+          var lastAddedPrr = "0000000";
+          for (var sak = 0; sak < seedAccs.length; sak++) {
+            prrMax += 1;
+            var accCopy = clone(seedAccs[sak]);
+            accCopy.ant_accion_cta = lastAddedPrr;
+            accCopy.prr = String(prrMax).padStart(7, "0");
+            lastAddedPrr = accCopy.prr;
+            savedState.BITACORA_ACCIONES_MTO.push(accCopy);
+          }
+          ctaCopy.ptr_ult_accion = lastAddedPrr;
+          savedState.CUENTA_MANTENIMIENTO.push(ctaCopy);
+        }
+        changed = true;
+      }
+
+      savedState.secuenciaLote = Math.max(Number(savedState.secuenciaLote || 0), Number(seed.secuenciaLote || 0));
+      savedState.secuenciaTicket = Math.max(Number(savedState.secuenciaTicket || 0), Number(seed.secuenciaTicket || 0));
+      savedState.secuenciaCuentaMto = Math.max(Number(savedState.secuenciaCuentaMto || 0), Number(seed.secuenciaCuentaMto || 0));
+      savedState.secuenciaPrrAccion = Math.max(Number(savedState.secuenciaPrrAccion || 0), prrMax + 1);
+    }
+
     return changed;
+  }
+
+  function loadSession() {
+    var raw = safeGetStorage(SESSION_KEY);
+    if (!raw) return null;
+    try {
+      var parsed = JSON.parse(raw);
+      if (parsed && parsed.username && DEMO_ACCOUNTS[parsed.username] && ROLE_CONFIG[DEMO_ACCOUNTS[parsed.username].role]) {
+        var acct = DEMO_ACCOUNTS[parsed.username];
+        return {
+          username: acct.username,
+          role: acct.role,
+          label: acct.label,
+          displayName: acct.displayName,
+          tipo_doc: acct.tipo_doc || "",
+          cod_cliente: acct.cod_cliente || ""
+        };
+      }
+    } catch (e) {
+      return null;
+    }
+    return null;
+  }
+
+  function saveSession(session) {
+    if (session) safeSetStorage(SESSION_KEY, JSON.stringify(session));
+    else {
+      try {
+        if (global.localStorage) global.localStorage.removeItem(SESSION_KEY);
+      } catch (e) {
+        // Ignorar
+      }
+    }
+  }
+
+  function getSession() {
+    return currentSession ? clone(currentSession) : null;
+  }
+
+  function canAccessView(viewId, sessionOverride) {
+    var sess = sessionOverride !== undefined ? sessionOverride : currentSession;
+    if (!sess || !ROLE_CONFIG[sess.role]) return false;
+    return ROLE_CONFIG[sess.role].nav.some(function (item) { return item.view === viewId; });
+  }
+
+  function applyRoleDefaults(sess) {
+    if (!sess || !ROLE_CONFIG[sess.role]) return;
+    ui.activeView = ROLE_CONFIG[sess.role].defaultView;
+    if (sess.role === "cliente") {
+      ui.venta.tipo_doc = sess.tipo_doc;
+      ui.venta.cod_cliente = sess.cod_cliente;
+      var info = getClientRegisteredAssets(state, sess.tipo_doc, sess.cod_cliente);
+      if (info.activos.length > 0 && !info.activos.some(function (a) { return a.nro_serie === ui.venta.nro_serie; })) {
+        ui.venta.nro_serie = info.activos[0].nro_serie;
+        ui.venta.cod_familia = info.activos[0].cod_familia || "CEL";
+      }
+      ui.venta.cotizacion = null;
+      ui.venta.cotizacionFirma = "";
+      ui.venta.cotizacionInvalida = false;
+      ui.misServicios.ticketSeleccionado = null;
+      ui.consulta.modo = "documento";
+      ui.consulta.tipo_doc = sess.tipo_doc;
+      ui.consulta.cod_cliente = sess.cod_cliente;
+      ui.consulta.nro_serie = ui.venta.nro_serie || "CEL001";
+      ui.consulta.criterioActivo = {
+        modo: "documento",
+        tipo_doc: sess.tipo_doc,
+        cod_cliente: sess.cod_cliente,
+        nro_serie: ui.consulta.nro_serie
+      };
+      refreshActiveConsulta();
+    } else if (sess.role === "gerente") {
+      ui.catalogosTab = "servicios";
+      ui.servicioEditando = null;
+    } else if (sess.role === "operario") {
+      ui.visorVivo.liveTab = "lotes";
+    }
+  }
+
+  function login(username, password) {
+    var userKey = String(username || "").trim().toLowerCase();
+    var pass = String(password || "");
+    var acct = DEMO_ACCOUNTS[userKey];
+    if (!acct || acct.password !== pass) {
+      return { ok: false, error: "Usuario o contraseña incorrectos." };
+    }
+    currentSession = {
+      username: acct.username,
+      role: acct.role,
+      label: acct.label,
+      displayName: acct.displayName,
+      tipo_doc: acct.tipo_doc || "",
+      cod_cliente: acct.cod_cliente || ""
+    };
+    saveSession(currentSession);
+    applyRoleDefaults(currentSession);
+    showToast("", "info");
+    renderAll();
+    return { ok: true, session: getSession() };
+  }
+
+  function logout() {
+    currentSession = null;
+    saveSession(null);
+    ui.activeView = "login";
+    ui.venta.cotizacion = null;
+    ui.venta.cotizacionFirma = "";
+    ui.venta.cotizacionInvalida = false;
+    ui.misServicios.ticketSeleccionado = null;
+    showToast("", "info");
+    renderAll();
+    return { ok: true };
+  }
+
+  function navigateTo(viewId) {
+    if (!currentSession) {
+      return { ok: false, error: "Debes iniciar sesión primero." };
+    }
+    if (!canAccessView(viewId)) {
+      return { ok: false, error: "Acceso restringido: tu perfil no tiene permiso para abrir esta vista." };
+    }
+    ui.activeView = viewId;
+    showToast("", "info");
+    renderAll();
+    return { ok: true, activeView: ui.activeView };
   }
 
   function loadState() {
@@ -323,10 +654,15 @@
     ui.venta.cotizacion = null;
     ui.venta.cotizacionFirma = "";
     ui.venta.cotizacionInvalida = false;
+    ui.misServicios.ticketSeleccionado = null;
     ui.taller.ticketActivo = "1000000107";
     ui.taller.busqueda = "1000000107";
-    ui.consulta.criterioActivo = { modo: ui.consulta.modo, tipo_doc: ui.consulta.tipo_doc, cod_cliente: ui.consulta.cod_cliente, nro_serie: ui.consulta.nro_serie };
-    refreshActiveConsulta();
+    if (currentSession && currentSession.role === "cliente") {
+      applyRoleDefaults(currentSession);
+    } else {
+      ui.consulta.criterioActivo = { modo: ui.consulta.modo, tipo_doc: ui.consulta.tipo_doc, cod_cliente: ui.consulta.cod_cliente, nro_serie: ui.consulta.nro_serie };
+      refreshActiveConsulta();
+    }
     return { ok: true, message: "Estado de la demo restablecido a los valores iniciales." };
   }
 
@@ -1084,6 +1420,25 @@
   // Cotización, Reserva, Pago y Anulación online
   // ============================================================================
 
+  function isClientOwnedAsset(draft, tipoDoc, codCliente, nroSerie) {
+    var tDoc = String(tipoDoc || "").trim();
+    var cCli = String(codCliente || "").trim();
+    var serie = String(nroSerie || "").trim().toUpperCase();
+    if (!serie || !tDoc || !cCli) return false;
+
+    if (Array.isArray(draft.MAESTRA_ACTIVOS) && draft.MAESTRA_ACTIVOS.some(function (a) {
+      return a.tipo_doc === tDoc && a.cod_cliente === cCli && String(a.nro_serie || "").toUpperCase() === serie;
+    })) {
+      return true;
+    }
+
+    var lastMovMap = getLastTicketMovementMap(draft);
+    return Object.keys(lastMovMap).some(function (k) {
+      var m = lastMovMap[k];
+      return m && m.estado_trx !== "A" && m.tipo_doc === tDoc && m.cod_cliente === cCli && String(m.nro_serie || "").toUpperCase() === serie;
+    });
+  }
+
   function getQuote(params) {
     var tipoDoc = String(params.tipo_doc || "01").trim();
     var codCliente = String(params.cod_cliente || "").trim();
@@ -1091,6 +1446,15 @@
     var codServ = String(params.cod_serv || "").trim();
     var nroSerie = String(params.nro_serie || "").trim().toUpperCase();
     var codFamilia = String(params.cod_familia || "CEL").trim().toUpperCase();
+
+    if (currentSession && currentSession.role === "cliente") {
+      if (tipoDoc !== currentSession.tipo_doc || codCliente !== currentSession.cod_cliente) {
+        return { ok: false, error: "Acceso restringido: solo puedes cotizar servicios para tu cuenta (" + currentSession.tipo_doc + "-" + currentSession.cod_cliente + ")." };
+      }
+      if (!isClientOwnedAsset(state, currentSession.tipo_doc, currentSession.cod_cliente, nroSerie)) {
+        return { ok: false, error: "Acceso restringido: solo puedes cotizar equipos registrados en tu cuenta." };
+      }
+    }
 
     var docErr = validateDocument(tipoDoc, codCliente);
     if (docErr) return { ok: false, error: docErr };
@@ -1214,6 +1578,15 @@
     var codCliente = String(params.cod_cliente || "").trim();
     var nroSerie = String(params.nro_serie || "").trim().toUpperCase();
 
+    if (currentSession && currentSession.role === "cliente") {
+      if (tipoDoc !== currentSession.tipo_doc || codCliente !== currentSession.cod_cliente) {
+        return { ok: false, error: "Acceso restringido: no puedes reservar para otro cliente." };
+      }
+      if (!isClientOwnedAsset(state, currentSession.tipo_doc, currentSession.cod_cliente, nroSerie)) {
+        return { ok: false, error: "Acceso restringido: el equipo " + nroSerie + " no pertenece a tu cuenta." };
+      }
+    }
+
     var docErr = validateDocument(tipoDoc, codCliente);
     if (docErr) return { ok: false, error: docErr };
     if (!nroSerie) return { ok: false, error: "Debes indicar el nro_serie del equipo para reservar." };
@@ -1314,6 +1687,10 @@
       if (!commInfo.activo || !commInfo.cod_cliente || !commInfo.nro_serie) {
         return { ok: false, error: "No existe reserva vigente en BITACORA_MOV_CANAL para el ticket " + ticket.cod_ticket + "." };
       }
+      if (currentSession && currentSession.role === "cliente" &&
+        (commInfo.tipo_doc !== currentSession.tipo_doc || commInfo.cod_cliente !== currentSession.cod_cliente)) {
+        return { ok: false, error: "Acceso restringido: el ticket " + ticket.cod_ticket + " no pertenece a tu cuenta." };
+      }
 
       // R -> V y apertura de CUENTA_MANTENIMIENTO en P
       ticket.estado_ticket = "V";
@@ -1394,6 +1771,10 @@
       }
 
       var commInfo = getTicketCommercialInfo(draft, ticket.cod_lote, ticket.cod_ticket);
+      if (currentSession && currentSession.role === "cliente" &&
+        (commInfo.tipo_doc !== currentSession.tipo_doc || commInfo.cod_cliente !== currentSession.cod_cliente)) {
+        return { ok: false, error: "Acceso restringido: el ticket " + ticket.cod_ticket + " no pertenece a tu cuenta." };
+      }
       var cuenta = commInfo.cuenta || getCuentaByTicket(draft, ticket.cod_lote, ticket.cod_ticket);
 
       // Bloquear anulación online si ya tiene repuestos consumidos
@@ -1778,6 +2159,19 @@
     var codCliente = String(params.cod_cliente || "").trim();
     var nroSerie = String(params.nro_serie || "").trim().toUpperCase();
 
+    if (currentSession && currentSession.role === "cliente") {
+      if (modo === "serie") {
+        if (!nroSerie) return { ok: false, error: "Ingresa un número de serie perteneciente a tu cuenta." };
+        if (!isClientOwnedAsset(state, currentSession.tipo_doc, currentSession.cod_cliente, nroSerie)) {
+          return { ok: false, error: "Acceso restringido: el número de serie " + nroSerie + " no pertenece a tu cuenta (" + currentSession.tipo_doc + "-" + currentSession.cod_cliente + ")." };
+        }
+      } else {
+        if (tipoDoc !== currentSession.tipo_doc || codCliente !== currentSession.cod_cliente) {
+          return { ok: false, error: "Acceso restringido: solo puedes consultar tu propia cuenta (" + currentSession.tipo_doc + "-" + currentSession.cod_cliente + ")." };
+        }
+      }
+    }
+
     // 1. Determinar primero el último movimiento de cada ticket entre TODOS los canales
     var lastMovMap = getLastTicketMovementMap(state);
 
@@ -2130,6 +2524,173 @@
   }
 
   // ============================================================================
+  // Datos para Mis servicios (Cliente) y Monitoreo de técnicos (Operario)
+  // ============================================================================
+
+  function formatShortDateTime(yyyymmdd, hhmmOr6) {
+    var d = String(yyyymmdd || "").trim();
+    var t = String(hhmmOr6 || "").trim();
+    var datePart = /^\d{8}$/.test(d) ? (d.slice(6, 8) + "/" + d.slice(4, 6) + "/" + d.slice(2, 4)) : (d || "—");
+    var timePart = /^\d{4,6}$/.test(t) ? (t.slice(0, 2) + ":" + t.slice(2, 4)) : "";
+    return timePart ? (datePart + " " + timePart) : datePart;
+  }
+
+  function formatTimestampShort(ts17) {
+    var s = String(ts17 || "").trim();
+    if (/^\d{12,17}$/.test(s)) {
+      return formatShortDateTime(s.slice(0, 8), s.slice(8, 12));
+    }
+    return s || "—";
+  }
+
+  function formatDurationMinSec(seg) {
+    var total = Number(seg || 0);
+    if (!total || total <= 0) return "Sin registrar";
+    var min = Math.floor(total / 60);
+    var rem = total % 60;
+    if (min > 0 && rem === 0) return min + " min (" + total + " s)";
+    if (min > 0) return min + " min " + rem + " s (" + total + " s)";
+    return total + " s";
+  }
+
+  function getClientServicesData(tipoDoc, codCliente) {
+    var tDoc = String(tipoDoc || "").trim();
+    var cCli = String(codCliente || "").trim();
+    var lastMovMap = getLastTicketMovementMap(state);
+    var items = [];
+
+    for (var i = 0; i < state.MAESTRA_TICKETS.length; i++) {
+      var tk = state.MAESTRA_TICKETS[i];
+      if (tk.estado_ticket !== "R" && tk.estado_ticket !== "V" && tk.estado_ticket !== "E") continue;
+      var comm = getTicketCommercialInfo(state, tk.cod_lote, tk.cod_ticket, lastMovMap);
+      if (!comm.activo || comm.tipo_doc !== tDoc || comm.cod_cliente !== cCli) continue;
+
+      var lote = state.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === tk.cod_lote; }) || null;
+      var srv = lote ? getServiceByCode(state, lote.cod_serv) : null;
+      var prot = srv ? getProtocolByCode(state, srv.cod_protocolo) : null;
+      var cuenta = comm.cuenta || getCuentaByTicket(state, tk.cod_lote, tk.cod_ticket);
+      var activo = state.MAESTRA_ACTIVOS.find(function (a) { return a.nro_serie === comm.nro_serie; }) || null;
+      var isla = state.RECURSOS_ISLAS.find(function (is) { return is.cod_isla === tk.cod_isla; }) || null;
+      var acciones = cuenta
+        ? state.BITACORA_ACCIONES_MTO.filter(function (a) { return a.cod_cta_mto === cuenta.cod_cta_mto; })
+        : [];
+      var movsTicket = state.BITACORA_MOV_CANAL.filter(function (m) {
+        return m && m.estado_trx !== "L" && m.cod_lote === tk.cod_lote && m.cod_ticket === tk.cod_ticket &&
+          m.tipo_doc === tDoc && m.cod_cliente === cCli;
+      }).slice().sort(compareCanalMovements);
+
+      var status = cuenta ? computeProtocolStatus(state, cuenta, prot) : { completadas: [], pendientes: [], fallidas: [] };
+      var totalEtapas = cuenta ? cuenta.tot_act_prog : (prot && prot.etapas ? prot.etapas.length : 0);
+      var realizadas = cuenta ? cuenta.tot_act_realiz : 0;
+
+      var grupo = "proceso";
+      var estadoDetalle = "En proceso en taller";
+      var esperaIngreso = false;
+      if (tk.estado_ticket === "R") {
+        grupo = "reservas";
+        estadoDetalle = "Reservado (R) · Pendiente de pago";
+      } else if (tk.estado_ticket === "E") {
+        grupo = "ejecutados";
+        estadoDetalle = "Ejecutado (E) · Servicio finalizado";
+      } else if (acciones.length === 0) {
+        grupo = "proceso";
+        esperaIngreso = true;
+        estadoDetalle = "Pagado · En espera de ingreso al taller";
+      } else {
+        grupo = "proceso";
+        estadoDetalle = "En proceso en taller (" + realizadas + "/" + totalEtapas + " etapas)";
+      }
+
+      items.push({
+        ticket: tk,
+        lote: lote,
+        servicio: srv,
+        protocolo: prot,
+        cuenta: cuenta,
+        activo: activo,
+        isla: isla,
+        nro_serie: comm.nro_serie,
+        acciones: acciones,
+        movimientos: movsTicket,
+        protocolStatus: status,
+        totalEtapas: totalEtapas,
+        realizadas: realizadas,
+        grupo: grupo,
+        esperaIngreso: esperaIngreso,
+        estadoDetalle: estadoDetalle
+      });
+    }
+
+    items.sort(function (a, b) {
+      var orderGrupo = { proceso: 0, reservas: 1, ejecutados: 2 };
+      if (orderGrupo[a.grupo] !== orderGrupo[b.grupo]) return orderGrupo[a.grupo] - orderGrupo[b.grupo];
+      if (a.ticket.fecha !== b.ticket.fecha) return a.ticket.fecha < b.ticket.fecha ? 1 : -1;
+      return String(b.ticket.cod_ticket).localeCompare(String(a.ticket.cod_ticket));
+    });
+
+    return items;
+  }
+
+  function getTechnicianHistory(codTecnico) {
+    var tecCode = String(codTecnico || "").trim();
+    if (!tecCode) return [];
+    var rows = [];
+
+    for (var i = 0; i < state.MAESTRA_TICKETS.length; i++) {
+      var tk = state.MAESTRA_TICKETS[i];
+      if (tk.estado_ticket !== "R" && tk.estado_ticket !== "V" && tk.estado_ticket !== "E") continue;
+      var cuenta = getCuentaByTicket(state, tk.cod_lote, tk.cod_ticket);
+      var accionesCta = cuenta
+        ? state.BITACORA_ACCIONES_MTO.filter(function (a) { return a.cod_cta_mto === cuenta.cod_cta_mto; })
+        : [];
+      var accionesTec = accionesCta.filter(function (a) { return a.cod_tecnico === tecCode; });
+      var participa = tk.cod_tecnico === tecCode || (cuenta && cuenta.cod_tecnico === tecCode) || accionesTec.length > 0;
+      if (!participa) continue;
+
+      var comm = getTicketCommercialInfo(state, tk.cod_lote, tk.cod_ticket);
+      var nroSerie = (comm && comm.nro_serie) || (cuenta && cuenta.nro_serie) || "";
+      if (!comm.activo && !cuenta) continue;
+
+      var lote = state.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === tk.cod_lote; }) || null;
+      var srv = lote ? getServiceByCode(state, lote.cod_serv) : null;
+      var prot = srv ? getProtocolByCode(state, srv.cod_protocolo) : null;
+
+      var durSeg = null;
+      if (cuenta && cuenta.duracion_real_seg > 0 && tk.cod_tecnico === tecCode) {
+        durSeg = cuenta.duracion_real_seg;
+      } else if (accionesTec.length > 0) {
+        var sumTec = accionesTec.reduce(function (acc, ev) { return acc + Number(ev.duracion_seg || 0); }, 0);
+        if (sumTec > 0) durSeg = sumTec;
+      }
+
+      var estadoLabel = tk.estado_ticket === "E"
+        ? "E · Ejecutado"
+        : tk.estado_ticket === "V"
+          ? (accionesCta.length > 0 ? "V · En taller" : "V · Espera ingreso")
+          : "R · Reservado";
+
+      rows.push({
+        fecha: tk.fecha,
+        nro_serie: nroSerie || "—",
+        cod_serv: srv ? srv.cod_serv : "—",
+        desc_serv: srv ? srv.desc_serv : "Sin servicio",
+        cod_protocolo: prot ? prot.cod_protocolo : "—",
+        nom_protocolo: prot ? prot.nom_protocolo : "Sin protocolo",
+        estado_ticket: tk.estado_ticket,
+        estado_label: estadoLabel,
+        duracion_seg: durSeg,
+        cod_ticket: tk.cod_ticket
+      });
+    }
+
+    rows.sort(function (a, b) {
+      if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1;
+      return String(b.cod_ticket).localeCompare(String(a.cod_ticket));
+    });
+    return rows;
+  }
+
+  // ============================================================================
   // Renderizado de interfaz
   // ============================================================================
 
@@ -2160,9 +2721,17 @@
   function renderTopbar() {
     var libre = getNextFreeCorrelative(state, WEB_CANAL_CODE);
     var elCorr = document.getElementById("topbar-corr");
+    var elCorrPill = document.getElementById("topbar-corr-pill");
     var elFecha = document.getElementById("topbar-fecha");
+    var elProfile = document.getElementById("topbar-profile");
     if (elCorr) elCorr.textContent = libre ? libre.corr : "Agotado";
+    if (elCorrPill) elCorrPill.hidden = !(currentSession && currentSession.role === "operario");
     if (elFecha) elFecha.textContent = formatDateDisplay(global.DEMO_META.fechaDemo);
+    if (elProfile) {
+      elProfile.textContent = currentSession
+        ? (currentSession.label + (currentSession.cod_cliente ? " (" + currentSession.cod_cliente + ")" : ""))
+        : "—";
+    }
 
     var meta = VIEW_META[ui.activeView];
     var titleEl = document.getElementById("view-title");
@@ -2171,25 +2740,84 @@
     if (subEl && meta) subEl.textContent = meta.subtitle;
   }
 
+  function clearUnauthorizedViewBodies(allowedViews) {
+    var panelMap = {
+      catalogos: "catalogos-body",
+      clientes_tecnicos: "clientes-tecnicos-body",
+      venta: "venta-body",
+      mis_servicios: "mis-servicios-body",
+      consulta: "consulta-body",
+      visor_vivo: "visor-vivo-body",
+      monitoreo_tecnicos: "monitoreo-tecnicos-body",
+      taller: "taller-body"
+    };
+    Object.keys(panelMap).forEach(function (viewKey) {
+      if (!allowedViews[viewKey]) {
+        var el = document.getElementById(panelMap[viewKey]);
+        if (el) el.innerHTML = "";
+      }
+    });
+  }
+
   function renderAll() {
     if (typeof document === "undefined") return;
+    var loginScreen = document.getElementById("login-screen");
+    var appShell = document.getElementById("app-shell");
+
+    if (!currentSession || !ROLE_CONFIG[currentSession.role]) {
+      if (loginScreen) loginScreen.hidden = false;
+      if (appShell) appShell.hidden = true;
+      clearUnauthorizedViewBodies({});
+      return;
+    }
+
+    if (loginScreen) loginScreen.hidden = true;
+    if (appShell) appShell.hidden = false;
+
+    var roleCfg = ROLE_CONFIG[currentSession.role];
+    if (!canAccessView(ui.activeView)) {
+      ui.activeView = roleCfg.defaultView;
+    }
+
     renderTopbar();
 
-    var navItems = document.querySelectorAll("#sidebar-nav .nav-item");
-    for (var i = 0; i < navItems.length; i++) {
-      navItems[i].classList.toggle("active", navItems[i].getAttribute("data-view") === ui.activeView);
+    var navContainer = document.getElementById("sidebar-nav");
+    if (navContainer) {
+      navContainer.innerHTML = roleCfg.nav.map(function (item) {
+        return (
+          '<button type="button" class="nav-item' + (ui.activeView === item.view ? ' active' : '') + '" data-view="' + esc(item.view) + '">' +
+          '<span>' + esc(item.label) + '</span>' +
+          '</button>'
+        );
+      }).join("");
+      var navBtns = navContainer.querySelectorAll(".nav-item");
+      for (var nb = 0; nb < navBtns.length; nb++) {
+        navBtns[nb].onclick = function () {
+          setMobileMenuOpen(false);
+          navigateTo(this.getAttribute("data-view"));
+        };
+      }
     }
+
+    var allowedMap = {};
+    for (var av = 0; av < roleCfg.nav.length; av++) {
+      allowedMap[roleCfg.nav[av].view] = true;
+    }
+    clearUnauthorizedViewBodies(allowedMap);
+
     var panels = document.querySelectorAll(".view-panel");
     for (var j = 0; j < panels.length; j++) {
       panels[j].classList.toggle("active", panels[j].id === "view-" + ui.activeView);
     }
 
     if (ui.activeView === "catalogos") renderCatalogos();
-    else if (ui.activeView === "batch") renderBatch();
+    else if (ui.activeView === "clientes_tecnicos") renderClientesTecnicos();
     else if (ui.activeView === "venta") renderVenta();
-    else if (ui.activeView === "taller") renderTaller();
+    else if (ui.activeView === "mis_servicios") renderMisServicios();
     else if (ui.activeView === "consulta") renderConsulta();
-    else if (ui.activeView === "indicadores") renderIndicadores();
+    else if (ui.activeView === "visor_vivo") renderVisorVivo();
+    else if (ui.activeView === "monitoreo_tecnicos") renderMonitoreoTecnicos();
+    else if (ui.activeView === "taller") renderTaller();
   }
 
   // --- 1. Catálogos y parámetros ---
@@ -2692,129 +3320,11 @@
     }
   }
 
-  // --- 3. Venta y reserva online ---
-  function invalidateQuoteStrict() {
-    var v = ui.venta;
-    if (!v.cotizacion) return;
-    v.cotizacionFirma = "";
-    v.cotizacionInvalida = true;
-
-    var warnEl = document.getElementById("venta-cot-invalid-banner");
-    if (warnEl) {
-      warnEl.style.display = "block";
-    }
-    var reserveBtns = document.querySelectorAll(".btn-reservar-lote");
-    for (var i = 0; i < reserveBtns.length; i++) {
-      reserveBtns[i].disabled = true;
-    }
-  }
-
-  function renderVenta() {
-    var body = document.getElementById("venta-body");
-    if (!body) return;
-    var v = ui.venta;
-    var libre = getNextFreeCorrelative(state, WEB_CANAL_CODE);
-
-    if (v.cotizacion) {
-      v.cotizacionInvalida = buildQuoteSignature(v) !== v.cotizacionFirma;
-    }
-
-    var clienteInfoVenta = getClientRegisteredAssets(state, v.tipo_doc, v.cod_cliente);
-    var tieneSelectorEquipos = clienteInfoVenta.esFiel && clienteInfoVenta.activos.length > 0;
-    if (tieneSelectorEquipos) {
-      var activoElegidoVenta = clienteInfoVenta.activos.find(function (a) { return a.nro_serie === v.nro_serie; });
-      if (!activoElegidoVenta) {
-        activoElegidoVenta = clienteInfoVenta.activos[0];
-        v.nro_serie = activoElegidoVenta.nro_serie;
-      }
-      if (activoElegidoVenta.cod_familia) {
-        v.cod_familia = activoElegidoVenta.cod_familia;
-      }
-    }
-
-    var lastMovMapVenta = getLastTicketMovementMap(state);
-    var ticketsGestion = state.MAESTRA_TICKETS.filter(function (t) {
-      return t.estado_ticket === "R" || t.estado_ticket === "V";
-    }).map(function (t) {
-      return {
-        ticket: t,
-        comm: getTicketCommercialInfo(state, t.cod_lote, t.cod_ticket, lastMovMapVenta)
-      };
-    });
-
-    var cotHtml = "";
-    if (v.cotizacion) {
-      var q = v.cotizacion;
-      var recHtml = q.recomendaciones.length
-        ? q.recomendaciones.map(function (r) {
-          return '<div class="callout callout-warn"><strong>Recomendación preventiva:</strong> ' + esc(r.mensaje) + '</div>';
-        }).join("")
-        : "";
-
-      var equipoDetalleHtml = esc(q.nro_serie) +
-        (q.activo_seleccionado && q.activo_seleccionado.modelo
-          ? ' <span class="subtle">(' + esc(q.activo_seleccionado.modelo + " · " + q.cod_familia) + ')</span>'
-          : ' <span class="subtle">(' + esc(q.cod_familia) + ')</span>');
-
-      var lotesDispHtml = q.lotes_disponibles.length === 0
-        ? '<div class="empty-state">No hay lotes con tickets disponibles (D) para el servicio ' + esc(q.servicio.cod_serv) + '.</div>'
-        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_lote</th><th>fecha</th><th>horario</th><th class="num">tot_disp</th><th>Coincidencia</th><th>Acción</th></tr></thead><tbody>' +
-          q.lotes_disponibles.map(function (item) {
-            var l = item.lote;
-            return (
-              '<tr>' +
-              '<td class="mono strong">' + esc(l.cod_lote) + '</td>' +
-              '<td class="mono">' + esc(formatDateDisplay(l.fecha)) + '</td>' +
-              '<td class="mono">' + formatHourRangeDisplay(l.hora_inicio, l.hora_fin) + '</td>' +
-              '<td class="num strong">' + l.tot_disp + '</td>' +
-              '<td>' + (item.coincide_fecha ? '<span class="badge badge-ok">Fecha deseada</span>' : '<span class="badge badge-info">Alternativa disponible</span>') + '</td>' +
-              '<td><button type="button" class="btn btn-primary btn-sm btn-reservar-lote" data-lote="' + esc(l.cod_lote) + '"' + (v.cotizacionInvalida ? ' disabled' : '') + '>Reservar primer D</button></td>' +
-              '</tr>'
-            );
-          }).join("") + '</tbody></table></div>';
-
-      cotHtml =
-        '<div class="card" id="venta-cotizacion-box">' +
-        '<div class="card-header">' +
-        '<h3 class="card-title">Resultado de cotización (solo lectura)</h3>' +
-        '<span class="badge ' + (q.categoria === "F" ? "badge-info" : "badge-neutral") + '">' + (q.categoria === "F" ? "Cliente Fiel (F)" : "Cliente Nuevo (N)") + '</span>' +
-        '</div>' +
-        '<div class="card-body">' +
-        '<div id="venta-cot-invalid-banner" class="callout callout-danger" style="display:' + (v.cotizacionInvalida ? "block" : "none") + '">' +
-        '<strong>Cotización desactualizada:</strong> cambiaste el cliente, equipo, servicio o fecha. Vuelve a hacer clic en <strong>Cotizar (solo lectura)</strong> para habilitar la reserva.' +
-        '</div>' +
-        recHtml +
-        '<div class="kv-grid" style="margin-bottom:10px">' +
-        '<div class="kv-item"><span class="kv-label">Equipo seleccionado</span><span class="kv-val mono strong">' + equipoDetalleHtml + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">Servicio</span><span class="kv-val"><span class="mono">' + esc(q.servicio.cod_serv) + '</span> · ' + esc(q.servicio.desc_serv) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">Tarifa</span><span class="kv-val mono strong">' + esc(formatMoney(q.servicio.tarifa)) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">Duración</span><span class="kv-val mono strong">' + q.servicio.duracion_min + ' min</span></div>' +
-        '</div>' +
-        '<div style="margin-bottom:6px"><strong>Horarios disponibles</strong> <span class="subtle">(fecha deseada: <span class="mono">' + esc(formatDateDisplay(q.fecha_deseada)) + '</span>)</span></div>' +
-        lotesDispHtml +
-        '</div></div>';
-    }
-
-    var compHtml = "";
-    if (state.ultimoComprobanteVenta) {
-      var cp = state.ultimoComprobanteVenta;
-      compHtml =
-        '<div class="receipt-box">' +
-        '<h4>Comprobante de pago confirmado</h4>' +
-        '<div class="kv-grid">' +
-        '<div class="kv-item"><span class="kv-label">cod_venta</span><span class="kv-val mono strong">' + esc(cp.cod_venta) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">corr</span><span class="kv-val mono">' + esc(cp.corr) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">cod_ticket</span><span class="kv-val mono">' + esc(cp.cod_ticket) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">cod_cta_mto</span><span class="kv-val mono">' + esc(cp.cod_cta_mto) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">cod_serv / mto_operac</span><span class="kv-val mono strong">' + esc(cp.cod_serv) + ' · ' + esc(formatMoney(cp.mto_operac)) + '</span></div>' +
-        '<div class="kv-item"><span class="kv-label">Fecha y hora</span><span class="kv-val mono">' + esc(formatDateDisplay(cp.fec_mov) + " " + formatTimeDisplay(cp.hor_mov)) + '</span></div>' +
-        '</div></div>';
-    }
-
-    // Visor de Tablas en Vivo
-    var liveContent = "";
+  // --- Compartido: HTML del Visor de Tablas en Vivo (solo Operario) ---
+  function renderLiveTablesHtml(liveTab) {
     var hl = state.ultimoCambioLive;
-    if (v.liveTab === "lotes") {
+    var liveContent = "";
+    if (liveTab === "lotes") {
       liveContent =
         '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
         '<th>cod_lote</th><th>cod_serv</th><th>fecha</th><th>horario</th><th class="num">tot_prog</th><th class="num">tot_disp</th><th class="num">tot_res</th><th class="num">tot_vend</th><th class="num">tot_canc</th><th class="num">tot_ejec</th><th>estado_lote</th>' +
@@ -2838,7 +3348,7 @@
           );
         }).join("") +
         '</tbody></table></div>';
-    } else if (v.liveTab === "tickets") {
+    } else if (liveTab === "tickets") {
       liveContent =
         '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
         '<th>cod_lote</th><th>cod_ticket</th><th>cod_isla</th><th>cod_tecnico</th><th>fecha</th><th>horario</th><th>tip_cola</th><th>estado_ticket</th>' +
@@ -2860,7 +3370,7 @@
           );
         }).join("") +
         '</tbody></table></div>';
-    } else if (v.liveTab === "cuentas") {
+    } else if (liveTab === "cuentas") {
       liveContent =
         '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
         '<th>cod_cta_mto</th><th>cod_ticket</th><th>nro_serie</th><th>estado_mto</th><th class="num">prog / real / pend</th><th class="num">mto_repuestos</th><th>ptr_ult_accion</th><th>ptr_ult_monitoreo</th>' +
@@ -2909,56 +3419,279 @@
         }).join("") +
         '</tbody></table></div>';
     }
+    return liveContent;
+  }
 
-      var ventaFamilias = getCatalogFamilyOptions(state, state.CATALOGO_SERVICIOS);
-      if (!v.cod_familia && ventaFamilias.length > 0) {
-        v.cod_familia = ventaFamilias[0].cod_familia;
-      }
-      var ventaServiciosFiltrados = state.CATALOGO_SERVICIOS.filter(function (s) {
-        return s.estado === "A" && (!v.cod_familia || s.cod_familia === v.cod_familia);
+  // --- Gerente: Clientes y técnicos (MAESTRA_CLIENTES y MAESTRA_TECNICOS según Tablas (2).pdf) ---
+  function renderClientesTecnicos() {
+    var body = document.getElementById("clientes-tecnicos-body");
+    if (!body) return;
+    var ct = ui.clientesTecnicos;
+    var texto = String(ct.busqueda || "").trim().toUpperCase();
+
+    var tablaHtml = "";
+    var totalRows = 0;
+    var visibleRows = 0;
+
+    if (ct.entidad === "tecnicos") {
+      var tecnicos = state.RECURSOS_TECNICOS.filter(function (t) {
+        if (!texto) return true;
+        return String(t.cod_tecnico || "").toUpperCase().indexOf(texto) !== -1 ||
+          String(t.nom_tecnico || "").toUpperCase().indexOf(texto) !== -1 ||
+          String(t.cod_esp || "").toUpperCase().indexOf(texto) !== -1;
       });
-      if (!ventaServiciosFiltrados.some(function (s) { return s.cod_serv === v.cod_serv; })) {
-        v.cod_serv = ventaServiciosFiltrados.length > 0 ? ventaServiciosFiltrados[0].cod_serv : "";
+      totalRows = state.RECURSOS_TECNICOS.length;
+      visibleRows = tecnicos.length;
+
+      var tipoTecLabel = { S: "S · Senior", J: "J · Junior" };
+      var estTecLabel = { A: "A · Activo", V: "V · Vacaciones", I: "I · Inactivo" };
+      tablaHtml = visibleRows === 0
+        ? '<div class="empty-state">No hay técnicos que coincidan con el criterio ingresado.</div>'
+        : '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
+          '<th>cod_tecnico</th><th>Nombre (aux.)</th><th>cod_esp</th><th>tipo_tecnico</th><th>fec_ingreso</th><th class="num">tot_serv_realiz</th><th class="num">tot_serv_fall</th><th>fec_ult_act</th><th>estado</th><th>Origen</th>' +
+          '</tr></thead><tbody>' +
+          tecnicos.map(function (t) {
+            var estCls = t.estado === "A" ? "badge-ok" : t.estado === "V" ? "badge-warn" : "badge-neutral";
+            return (
+              '<tr>' +
+              '<td class="mono strong">' + esc(t.cod_tecnico) + '</td>' +
+              '<td>' + esc(t.nom_tecnico || "—") + '</td>' +
+              '<td class="mono">' + esc(t.cod_esp) + '</td>' +
+              '<td><span class="badge ' + (t.tipo_tecnico === "S" ? "badge-info" : "badge-neutral") + '">' + esc(tipoTecLabel[t.tipo_tecnico] || t.tipo_tecnico || "—") + '</span></td>' +
+              '<td class="mono">' + esc(t.fec_ingreso || "—") + '</td>' +
+              '<td class="num strong">' + esc(t.tot_serv_realiz !== undefined ? t.tot_serv_realiz : 0) + '</td>' +
+              '<td class="num">' + esc(t.tot_serv_fall !== undefined ? t.tot_serv_fall : 0) + '</td>' +
+              '<td class="mono">' + esc(t.fec_ult_act || "—") + '</td>' +
+              '<td><span class="badge ' + estCls + '">' + esc(estTecLabel[t.estado] || t.estado) + '</span></td>' +
+              '<td>' + originBadge(t.origen || "DEMO", false) + '</td>' +
+              '</tr>'
+            );
+          }).join("") +
+          '</tbody></table></div>';
+    } else {
+      var clientes = state.MAESTRA_CLIENTES.filter(function (c) {
+        if (!texto) return true;
+        return String(c.cod_cliente || "").toUpperCase().indexOf(texto) !== -1 ||
+          String(c.razon_nombre || "").toUpperCase().indexOf(texto) !== -1 ||
+          String(c.tipo_doc || "").toUpperCase().indexOf(texto) !== -1;
+      });
+      totalRows = state.MAESTRA_CLIENTES.length;
+      visibleRows = clientes.length;
+
+      tablaHtml = visibleRows === 0
+        ? '<div class="empty-state">No hay clientes que coincidan con el criterio ingresado.</div>'
+        : '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
+          '<th>tipo_doc</th><th>cod_cliente</th><th>Referencia (aux.)</th><th>cat_cliente</th><th class="num">saldo_inicial</th><th class="num">monto_total</th><th class="num">nro_total_serv_rlz</th><th class="num">nro_total_serv_pend</th><th class="num">nro_total_serv_anu</th><th>fec_ult_act</th><th>estado</th><th>Origen</th>' +
+          '</tr></thead><tbody>' +
+          clientes.map(function (c) {
+            var montoTot = c.monto_total !== undefined && c.monto_total !== null ? c.monto_total : c.monto_total_actual;
+            return (
+              '<tr>' +
+              '<td class="mono">' + esc(c.tipo_doc) + '</td>' +
+              '<td class="mono strong">' + esc(c.cod_cliente) + '</td>' +
+              '<td>' + esc(c.razon_nombre || "—") + '</td>' +
+              '<td><span class="badge ' + (c.cat_cliente === "F" ? "badge-info" : "badge-neutral") + '">' + (c.cat_cliente === "F" ? "F · Fiel" : "N · Nuevo") + '</span></td>' +
+              '<td class="num">' + esc(formatMoney(c.saldo_inicial)) + '</td>' +
+              '<td class="num strong">' + esc(formatMoney(montoTot)) + '</td>' +
+              '<td class="num">' + esc(c.nro_total_serv_rlz) + '</td>' +
+              '<td class="num">' + esc(c.nro_total_serv_pend) + '</td>' +
+              '<td class="num">' + esc(c.nro_total_serv_anu) + '</td>' +
+              '<td class="mono">' + esc(c.fec_ult_act || "—") + '</td>' +
+              '<td><span class="badge ' + (c.estado === "A" ? "badge-ok" : "badge-neutral") + '">' + (c.estado === "A" ? "A · Activo" : "I · Inactivo") + '</span></td>' +
+              '<td>' + originBadge(c.origen || "DEMO", false) + '</td>' +
+              '</tr>'
+            );
+          }).join("") +
+          '</tbody></table></div>';
+    }
+
+    body.innerHTML =
+      '<div class="card">' +
+      '<div class="card-header">' +
+      '<h3 class="card-title">' + (ct.entidad === "tecnicos" ? "MAESTRA_TECNICOS" : "MAESTRA_CLIENTES") + '</h3>' +
+      '<span class="counter-chip">Mostrando <strong class="mono">' + visibleRows + '</strong> de <strong class="mono">' + totalRows + '</strong> registros</span>' +
+      '</div>' +
+      '<div class="card-body">' +
+      '<div class="filter-bar">' +
+      '<div class="field"><label for="mgr-maestra-selector">Listado (Clientes / Técnicos)</label>' +
+      '<select id="mgr-maestra-selector">' +
+      '<option value="clientes"' + (ct.entidad === "clientes" ? " selected" : "") + '>Clientes (MAESTRA_CLIENTES)</option>' +
+      '<option value="tecnicos"' + (ct.entidad === "tecnicos" ? " selected" : "") + '>Técnicos (MAESTRA_TECNICOS)</option>' +
+      '</select></div>' +
+      '<div class="field"><label for="mgr-maestra-search">Buscar por código, nombre o especialidad</label>' +
+      '<input id="mgr-maestra-search" class="mono" type="text" placeholder="Ej. 45892134 o 100001" value="' + esc(ct.busqueda) + '"></div>' +
+      '<button type="button" id="btn-mgr-clear" class="btn btn-sm">Limpiar</button>' +
+      '</div>' +
+      tablaHtml +
+      '</div></div>';
+
+    document.getElementById("mgr-maestra-selector").onchange = function (e) {
+      ui.clientesTecnicos.entidad = e.target.value;
+      renderClientesTecnicos();
+    };
+    document.getElementById("mgr-maestra-search").oninput = function (e) {
+      var pos = e.target.selectionStart;
+      ui.clientesTecnicos.busqueda = e.target.value;
+      renderClientesTecnicos();
+      var inp = document.getElementById("mgr-maestra-search");
+      if (inp && typeof inp.focus === "function") {
+        inp.focus();
+        if (typeof pos === "number" && typeof inp.setSelectionRange === "function") inp.setSelectionRange(pos, pos);
       }
+    };
+    document.getElementById("btn-mgr-clear").onclick = function () {
+      ui.clientesTecnicos.busqueda = "";
+      renderClientesTecnicos();
+    };
+  }
 
-      var visorPanelHtml =
-        '<div class="card" id="venta-live-visor">' +
-        '<div class="card-header"><h3 class="card-title">Visor de Tablas en Vivo</h3>' +
-        '<div class="btn-row">' +
-        (hl ? '<span class="badge badge-info">Último cambio: ' + esc(hl.evento) + '</span>' : '') +
-        '<button type="button" id="btn-toggle-live-viewer" class="btn btn-sm">' + (v.liveViewerOpen ? "Ocultar visor" : "Mostrar visor") + '</button>' +
-        '</div></div>' +
-        (v.liveViewerOpen
-          ? '<div class="card-body">' +
-            '<div class="tabs-bar">' +
-            '<button type="button" class="tab-btn ' + (v.liveTab === "lotes" ? "active" : "") + '" data-livetab="lotes">Lotes</button>' +
-            '<button type="button" class="tab-btn ' + (v.liveTab === "tickets" ? "active" : "") + '" data-livetab="tickets">Tickets</button>' +
-            '<button type="button" class="tab-btn ' + (v.liveTab === "movimientos" ? "active" : "") + '" data-livetab="movimientos">Bitácora de movimientos</button>' +
-            '<button type="button" class="tab-btn ' + (v.liveTab === "cuentas" ? "active" : "") + '" data-livetab="cuentas">CUENTA_MANTENIMIENTO</button>' +
-            '</div>' +
-            liveContent +
-            '</div>'
-          : '') +
-        '</div>';
+  // --- 3. Venta y reserva online (Cliente toma identidad de la sesión; sin Visor Técnico) ---
+  function invalidateQuoteStrict() {
+    var v = ui.venta;
+    if (!v.cotizacion) return;
+    v.cotizacionFirma = "";
+    v.cotizacionInvalida = true;
 
-      body.innerHTML =
-      '<div class="split-layout' + (v.liveViewerOpen ? '' : ' live-collapsed') + '">' +
-      '<div>' +
+    var warnEl = document.getElementById("venta-cot-invalid-banner");
+    if (warnEl) {
+      warnEl.style.display = "block";
+    }
+    var reserveBtns = document.querySelectorAll(".btn-reservar-lote");
+    for (var i = 0; i < reserveBtns.length; i++) {
+      reserveBtns[i].disabled = true;
+    }
+  }
+
+  function renderVenta() {
+    var body = document.getElementById("venta-body");
+    if (!body) return;
+    var v = ui.venta;
+    var isCliente = !!(currentSession && currentSession.role === "cliente");
+    if (isCliente) {
+      v.tipo_doc = currentSession.tipo_doc;
+      v.cod_cliente = currentSession.cod_cliente;
+    }
+
+    if (v.cotizacion) {
+      v.cotizacionInvalida = buildQuoteSignature(v) !== v.cotizacionFirma;
+    }
+
+    var clienteInfoVenta = getClientRegisteredAssets(state, v.tipo_doc, v.cod_cliente);
+    var tieneSelectorEquipos = clienteInfoVenta.esFiel && clienteInfoVenta.activos.length > 0;
+    if (tieneSelectorEquipos) {
+      var activoElegidoVenta = clienteInfoVenta.activos.find(function (a) { return a.nro_serie === v.nro_serie; });
+      if (!activoElegidoVenta) {
+        activoElegidoVenta = clienteInfoVenta.activos[0];
+        v.nro_serie = activoElegidoVenta.nro_serie;
+      }
+      if (activoElegidoVenta.cod_familia) {
+        v.cod_familia = activoElegidoVenta.cod_familia;
+      }
+    }
+
+    var lastMovMapVenta = getLastTicketMovementMap(state);
+    var ticketsGestion = state.MAESTRA_TICKETS.filter(function (t) {
+      if (t.estado_ticket !== "R" && t.estado_ticket !== "V") return false;
+      if (isCliente) {
+        var commChk = getTicketCommercialInfo(state, t.cod_lote, t.cod_ticket, lastMovMapVenta);
+        return commChk.activo && commChk.tipo_doc === v.tipo_doc && commChk.cod_cliente === v.cod_cliente;
+      }
+      return true;
+    }).map(function (t) {
+      return {
+        ticket: t,
+        comm: getTicketCommercialInfo(state, t.cod_lote, t.cod_ticket, lastMovMapVenta)
+      };
+    });
+
+    var cotHtml = "";
+    if (v.cotizacion) {
+      var q = v.cotizacion;
+      var recHtml = q.recomendaciones.length
+        ? q.recomendaciones.map(function (r) {
+          return '<div class="callout callout-warn"><strong>Recomendación preventiva:</strong> ' + esc(r.mensaje) + '</div>';
+        }).join("")
+        : "";
+
+      var equipoDetalleHtml = esc(q.nro_serie) +
+        (q.activo_seleccionado && q.activo_seleccionado.modelo
+          ? ' <span class="subtle">(' + esc(q.activo_seleccionado.modelo + " · " + q.cod_familia) + ')</span>'
+          : ' <span class="subtle">(' + esc(q.cod_familia) + ')</span>');
+
+      var lotesDispHtml = q.lotes_disponibles.length === 0
+        ? '<div class="empty-state">No hay lotes con tickets disponibles (D) para el servicio ' + esc(q.servicio.cod_serv) + '.</div>'
+        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_lote</th><th>fecha</th><th>horario</th><th class="num">tot_disp</th><th>Coincidencia</th><th>Acción</th></tr></thead><tbody>' +
+          q.lotes_disponibles.map(function (item) {
+            var l = item.lote;
+            return (
+              '<tr>' +
+              '<td class="mono strong">' + esc(l.cod_lote) + '</td>' +
+              '<td class="mono">' + esc(formatDateDisplay(l.fecha)) + '</td>' +
+              '<td class="mono">' + formatHourRangeDisplay(l.hora_inicio, l.hora_fin) + '</td>' +
+              '<td class="num strong">' + l.tot_disp + '</td>' +
+              '<td>' + (item.coincide_fecha ? '<span class="badge badge-ok">Fecha deseada</span>' : '<span class="badge badge-info">Alternativa disponible</span>') + '</td>' +
+              '<td><button type="button" class="btn btn-primary btn-sm btn-reservar-lote" data-lote="' + esc(l.cod_lote) + '"' + (v.cotizacionInvalida ? ' disabled' : '') + '>Reservar turno</button></td>' +
+              '</tr>'
+            );
+          }).join("") + '</tbody></table></div>';
+
+      cotHtml =
+        '<div class="card" id="venta-cotizacion-box">' +
+        '<div class="card-header">' +
+        '<h3 class="card-title">Resultado de cotización (solo lectura)</h3>' +
+        '<span class="badge ' + (q.categoria === "F" ? "badge-info" : "badge-neutral") + '">' + (q.categoria === "F" ? "Cliente Fiel (F)" : "Cliente Nuevo (N)") + '</span>' +
+        '</div>' +
+        '<div class="card-body">' +
+        '<div id="venta-cot-invalid-banner" class="callout callout-danger" style="display:' + (v.cotizacionInvalida ? "block" : "none") + '">' +
+        '<strong>Cotización desactualizada:</strong> cambiaste el equipo, servicio o fecha. Vuelve a hacer clic en <strong>Cotizar (solo lectura)</strong> para habilitar la reserva.' +
+        '</div>' +
+        recHtml +
+        '<div class="kv-grid" style="margin-bottom:10px">' +
+        '<div class="kv-item"><span class="kv-label">Equipo seleccionado</span><span class="kv-val mono strong">' + equipoDetalleHtml + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Servicio</span><span class="kv-val"><span class="mono">' + esc(q.servicio.cod_serv) + '</span> · ' + esc(q.servicio.desc_serv) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Tarifa</span><span class="kv-val mono strong">' + esc(formatMoney(q.servicio.tarifa)) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Duración</span><span class="kv-val mono strong">' + q.servicio.duracion_min + ' min</span></div>' +
+        '</div>' +
+        '<div style="margin-bottom:6px"><strong>Horarios disponibles</strong> <span class="subtle">(fecha deseada: <span class="mono">' + esc(formatDateDisplay(q.fecha_deseada)) + '</span>)</span></div>' +
+        lotesDispHtml +
+        '</div></div>';
+    }
+
+    var compHtml = "";
+    if (state.ultimoComprobanteVenta) {
+      var cp = state.ultimoComprobanteVenta;
+      compHtml =
+        '<div class="receipt-box">' +
+        '<h4>Comprobante de pago confirmado</h4>' +
+        '<div class="kv-grid">' +
+        '<div class="kv-item"><span class="kv-label">Nro. venta</span><span class="kv-val mono strong">' + esc(cp.cod_venta) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Ticket</span><span class="kv-val mono">' + esc(cp.cod_ticket) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Servicio / Monto</span><span class="kv-val mono strong">' + esc(cp.cod_serv) + ' · ' + esc(formatMoney(cp.mto_operac)) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-label">Fecha y hora</span><span class="kv-val mono">' + esc(formatDateDisplay(cp.fec_mov) + " " + formatTimeDisplay(cp.hor_mov)) + '</span></div>' +
+        '</div></div>';
+    }
+
+    var ventaFamilias = getCatalogFamilyOptions(state, state.CATALOGO_SERVICIOS);
+    if (!v.cod_familia && ventaFamilias.length > 0) {
+      v.cod_familia = ventaFamilias[0].cod_familia;
+    }
+    var ventaServiciosFiltrados = state.CATALOGO_SERVICIOS.filter(function (s) {
+      return s.estado === "A" && (!v.cod_familia || s.cod_familia === v.cod_familia);
+    });
+    if (!ventaServiciosFiltrados.some(function (s) { return s.cod_serv === v.cod_serv; })) {
+      v.cod_serv = ventaServiciosFiltrados.length > 0 ? ventaServiciosFiltrados[0].cod_serv : "";
+    }
+
+    body.innerHTML =
       '<div class="card">' +
       '<div class="card-header"><h3 class="card-title">Cotización y reserva</h3>' +
       '<div class="btn-row">' +
-      '<div class="counter-chip">Siguiente correlativo libre: <strong class="mono">' + (libre ? esc(libre.corr) : "Agotado") + '</strong></div>' +
+      '<span class="counter-chip">' + esc((currentSession && currentSession.displayName ? currentSession.displayName + " · " : "") + "DNI " + v.tipo_doc + "-" + v.cod_cliente) + '</span>' +
       '</div></div>' +
       '<div class="card-body">' +
-      '<div class="btn-row" style="margin-bottom:10px">' +
-      '<span class="subtle">Atajos:</span>' +
-      '<button type="button" id="btn-preset-fiel" class="btn btn-sm">Cliente fiel 45892134</button>' +
-      '<button type="button" id="btn-preset-nuevo" class="btn btn-sm">Cliente nuevo 10984312</button>' +
-      '<button type="button" id="btn-preset-diag" class="btn btn-sm">Diagnóstico (SRV003)</button>' +
-      '</div>' +
       '<div class="form-grid">' +
-      '<div class="field"><label>tipo_doc</label><select id="venta-tipodoc"><option value="01"' + (v.tipo_doc === "01" ? " selected" : "") + '>01 · DNI (8 dígitos)</option><option value="06"' + (v.tipo_doc === "06" ? " selected" : "") + '>06 · RUC (11 dígitos)</option></select></div>' +
-      '<div class="field"><label>cod_cliente</label><input id="venta-cliente" class="mono" type="text" value="' + esc(v.cod_cliente) + '"></div>' +
+      '<div class="field"><label>tipo_doc</label><select id="venta-tipodoc"' + (isCliente ? " disabled" : "") + '><option value="01"' + (v.tipo_doc === "01" ? " selected" : "") + '>01 · DNI (8 dígitos)</option><option value="06"' + (v.tipo_doc === "06" ? " selected" : "") + '>06 · RUC (11 dígitos)</option></select></div>' +
+      '<div class="field"><label>cod_cliente</label><input id="venta-cliente" class="mono" type="text" value="' + esc(v.cod_cliente) + '"' + (isCliente ? " disabled readonly" : "") + '></div>' +
       '<div class="field"><label>Fecha deseada</label><input id="venta-fecha" class="mono" type="text" maxlength="10" value="' + esc(formatDateDisplay(v.fecha_deseada)) + '"></div>' +
       '<div class="field"><label>Servicio</label><select id="venta-serv">' +
       (ventaServiciosFiltrados.length > 0
@@ -2967,7 +3700,7 @@
         }).join("")
         : '<option value="">Sin servicios activos para esta familia</option>') +
       '</select></div>' +
-      '<div class="field"><label>' + (tieneSelectorEquipos ? 'Equipos registrados del cliente (nro_serie)' : 'nro_serie (equipo)') + '</label>' +
+      '<div class="field"><label>' + (tieneSelectorEquipos ? 'Mis equipos registrados (nro_serie)' : 'nro_serie (equipo)') + '</label>' +
       (tieneSelectorEquipos
         ? '<select id="venta-serie" class="mono">' +
           clienteInfoVenta.activos.map(function (a) {
@@ -2976,7 +3709,7 @@
           '</select>'
         : '<input id="venta-serie" class="mono" type="text" placeholder="Ej. CEL900" value="' + esc(v.nro_serie) + '">') +
       '</div>' +
-      '<div class="field"><label>cod_familia</label><select id="venta-familia">' +
+      '<div class="field"><label>cod_familia</label><select id="venta-familia"' + (isCliente && tieneSelectorEquipos ? " disabled" : "") + '>' +
       ventaFamilias.map(function (opt) {
         return '<option value="' + esc(opt.cod_familia) + '"' + (v.cod_familia === opt.cod_familia ? " selected" : "") + '>' + esc(opt.label) + '</option>';
       }).join("") +
@@ -2988,10 +3721,10 @@
       '</div></div>' +
       cotHtml +
       '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Tickets reservados o vendidos (Confirmar pago / Anular)</h3></div>' +
+      '<div class="card-header"><h3 class="card-title">Mis tickets reservados o pagados (Confirmar pago / Anular)</h3></div>' +
       '<div class="card-body">' +
       (ticketsGestion.length === 0
-        ? '<div class="empty-state">No hay tickets en estado R o V actualmente.</div>'
+        ? '<div class="empty-state">No tienes tickets en estado R o V actualmente.</div>'
         : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_ticket</th><th>lote</th><th>estado</th><th>cliente</th><th>serie</th><th>repuestos</th><th>Acciones</th></tr></thead><tbody>' +
           ticketsGestion.map(function (item) {
             var t = item.ticket;
@@ -3001,7 +3734,7 @@
               '<tr>' +
               '<td class="mono strong">' + esc(t.cod_ticket) + '</td>' +
               '<td class="mono">' + esc(t.cod_lote) + '</td>' +
-              '<td><span class="badge ' + (t.estado_ticket === "R" ? "badge-warn" : "badge-info") + '">' + esc(t.estado_ticket) + '</span></td>' +
+              '<td><span class="badge ' + (t.estado_ticket === "R" ? "badge-warn" : "badge-info") + '">' + (t.estado_ticket === "R" ? "R · Reservado" : "V · Pagado") + '</span></td>' +
               '<td class="mono">' + (comm.cod_cliente ? esc(comm.tipo_doc + "-" + comm.cod_cliente) : "—") + '</td>' +
               '<td class="mono">' + esc(comm.nro_serie || "—") + '</td>' +
               '<td class="num">' + esc(formatMoney(mtoRep)) + '</td>' +
@@ -3014,24 +3747,16 @@
           }).join("") +
           '</tbody></table></div>') +
       compHtml +
-      '</div></div>' +
-      '</div>' +
-      '<div>' +
-      visorPanelHtml +
-      '</div>' +
-      '</div>';
-
-    document.getElementById("btn-toggle-live-viewer").onclick = function () {
-      ui.venta.liveViewerOpen = !ui.venta.liveViewerOpen;
-      renderVenta();
-    };
+      '</div></div>';
 
     var renderedClientKey = v.tipo_doc + "|" + v.cod_cliente;
     var renderedWasSelector = tieneSelectorEquipos;
 
     function onQuoteFieldChange() {
-      ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
-      ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
+      if (!isCliente) {
+        ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
+        ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
+      }
       ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
       ui.venta.cod_serv = document.getElementById("venta-serv").value;
       ui.venta.nro_serie = document.getElementById("venta-serie").value.trim().toUpperCase();
@@ -3040,6 +3765,7 @@
     }
 
     function onClientIdentityChange(restoreClientFocus, cursorPos) {
+      if (isCliente) return;
       ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
       ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
       ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
@@ -3099,8 +3825,10 @@
       document.getElementById("venta-serie").oninput = onQuoteFieldChange;
     }
     document.getElementById("venta-familia").onchange = function (e) {
-      ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
-      ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
+      if (!isCliente) {
+        ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
+        ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
+      }
       ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
       ui.venta.nro_serie = document.getElementById("venta-serie").value.trim().toUpperCase();
       ui.venta.cod_familia = e.target.value;
@@ -3112,37 +3840,11 @@
       renderVenta();
     };
 
-    document.getElementById("btn-preset-fiel").onclick = function () {
-      ui.venta.tipo_doc = "01";
-      ui.venta.cod_cliente = "45892134";
-      ui.venta.nro_serie = "CEL001";
-      ui.venta.cod_familia = "CEL";
-      ui.venta.cod_serv = "SRV002";
-      ui.venta.fecha_deseada = "20261005";
-      invalidateQuoteStrict();
-      renderVenta();
-    };
-    document.getElementById("btn-preset-nuevo").onclick = function () {
-      ui.venta.tipo_doc = "01";
-      ui.venta.cod_cliente = "10984312";
-      ui.venta.nro_serie = "CEL900";
-      ui.venta.cod_familia = "CEL";
-      ui.venta.cod_serv = "SRV003";
-      ui.venta.fecha_deseada = "20261025";
-      invalidateQuoteStrict();
-      renderVenta();
-    };
-    document.getElementById("btn-preset-diag").onclick = function () {
-      ui.venta.cod_familia = "CEL";
-      ui.venta.cod_serv = "SRV003";
-      ui.venta.fecha_deseada = "20261025";
-      invalidateQuoteStrict();
-      renderVenta();
-    };
-
     document.getElementById("btn-cotizar").onclick = function () {
-      ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
-      ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
+      if (!isCliente) {
+        ui.venta.tipo_doc = document.getElementById("venta-tipodoc").value;
+        ui.venta.cod_cliente = document.getElementById("venta-cliente").value.trim();
+      }
       ui.venta.fecha_deseada = normalizeDateInput(document.getElementById("venta-fecha").value);
       ui.venta.cod_serv = document.getElementById("venta-serv").value;
       ui.venta.nro_serie = document.getElementById("venta-serie").value.trim().toUpperCase();
@@ -3181,7 +3883,7 @@
         if (!res.ok) {
           showToast(res.error, "danger");
         } else {
-          showToast("Ticket " + res.cod_ticket + " reservado (D -> R) con correlativo " + res.movimiento.corr + ".", "ok");
+          showToast("Ticket " + res.cod_ticket + " reservado (D -> R) correctamente.", "ok");
           var qRefresh = getQuote(ui.venta);
           if (qRefresh.ok) {
             ui.venta.cotizacion = qRefresh.cotizacion;
@@ -3199,7 +3901,7 @@
         var codT = this.getAttribute("data-ticket");
         var res = confirmPayment({ cod_canal: WEB_CANAL_CODE, cod_ticket: codT });
         if (!res.ok) showToast(res.error, "danger");
-        else showToast("Pago confirmado para ticket " + codT + " (R -> V). Cuenta " + res.comprobante.cod_cta_mto + " creada.", "ok");
+        else showToast("Pago confirmado para el ticket " + codT + ". Ya puedes seguir su avance en Mis servicios.", "ok");
         renderAll();
       };
     }
@@ -3212,7 +3914,7 @@
         if (!res.ok) {
           showToast(res.error, "danger");
         } else {
-          showToast("Ticket " + codT + " anulado (" + res.transicion + "). Correlativo " + res.movimiento.corr + ".", "warn");
+          showToast("Ticket " + codT + " anulado (" + res.transicion + ").", "warn");
           if (ui.venta.cotizacion && !ui.venta.cotizacionInvalida) {
             var qRefresh = getQuote(ui.venta);
             if (qRefresh.ok) {
@@ -3224,11 +3926,398 @@
         renderAll();
       };
     }
+  }
+
+  // --- Cliente: Mis servicios + Línea de tiempo ---
+  function renderServiceTimelineHtml(svc) {
+    var tk = svc.ticket;
+    var srv = svc.servicio;
+    var prot = svc.protocolo;
+    var cuenta = svc.cuenta;
+    var clientObj = state.MAESTRA_CLIENTES.find(function (c) {
+      return c.tipo_doc === currentSession.tipo_doc && c.cod_cliente === currentSession.cod_cliente;
+    });
+    var nombreCli = clientObj ? clientObj.razon_nombre.replace(/\s*\(Cliente.*\)/i, "") : currentSession.displayName;
+    var tipoMantLabel = srv && srv.cod_tipo_mant === "P" ? "Mantenimiento preventivo" : "Mantenimiento correctivo";
+    var plantaLabel = svc.isla ? (svc.isla.cod_isla + " · " + svc.isla.nom_isla) : tk.cod_isla;
+
+    // Técnicos involucrados (asignado + participantes en acciones)
+    var tecCodes = {};
+    if (tk.cod_tecnico) tecCodes[tk.cod_tecnico] = true;
+    svc.acciones.forEach(function (ev) { if (ev.cod_tecnico) tecCodes[ev.cod_tecnico] = true; });
+    var tecnicosLista = Object.keys(tecCodes).map(function (code) {
+      var found = state.RECURSOS_TECNICOS.find(function (t) { return t.cod_tecnico === code; });
+      return found ? (found.nom_tecnico + " (" + found.cod_esp + ")") : code;
+    });
+
+    // Pasos del stepper horizontal basados en estado y protocolo
+    var pasosStepper = [];
+    pasosStepper.push({
+      label: "SERVICIO SOLICITADO",
+      state: "done"
+    });
+    var recibidoDone = tk.estado_ticket === "E" || svc.acciones.length > 0;
+    pasosStepper.push({
+      label: recibidoDone ? "EQUIPO RECIBIDO" : (tk.estado_ticket === "R" ? "PAGO PENDIENTE" : "ESPERA INGRESO"),
+      state: recibidoDone ? "done" : "pending"
+    });
+
+    var etapas = prot && Array.isArray(prot.etapas) ? prot.etapas : [];
+    etapas.forEach(function (et) {
+      var isDone = svc.protocolStatus.completadas.indexOf(et.cod_accion) !== -1;
+      var isFail = svc.protocolStatus.fallidas.indexOf(et.cod_accion) !== -1;
+      pasosStepper.push({
+        label: et.desc_etapa,
+        state: isDone ? "done" : isFail ? "fail" : "pending"
+      });
+    });
+
+    pasosStepper.push({
+      label: tk.estado_ticket === "E" ? "ENTREGADO" : "ENTREGA PENDIENTE",
+      state: tk.estado_ticket === "E" ? "done" : "pending"
+    });
+
+    var stepperHtml =
+      '<div class="timeline-stepper-wrap"><div class="timeline-stepper">' +
+      pasosStepper.map(function (st) {
+        return (
+          '<div class="timeline-step ' + st.state + '">' +
+          '<div class="step-dot ' + st.state + '"></div>' +
+          '<div class="step-label">' + esc(st.label) + '</div>' +
+          '</div>'
+        );
+      }).join("") +
+      '</div></div>';
+
+    // Lista cronológica vertical (✓ hechos realizados + ○ PENDIENTE etapas faltantes)
+    var logItems = [];
+    var movRes = svc.movimientos.find(function (m) { return m.estado_trx === "R"; });
+    var movPag = svc.movimientos.find(function (m) { return m.estado_trx === "V"; });
+
+    logItems.push({
+      kind: "done",
+      dateText: movRes ? formatShortDateTime(movRes.fec_mov, movRes.hor_mov) : formatShortDateTime(tk.fecha, tk.hora_inicio),
+      title: "Servicio solicitado" + (srv ? " (" + srv.cod_serv + " · " + srv.desc_serv + ")" : ""),
+      location: "",
+      obs: ""
+    });
+
+    if (tk.estado_ticket === "R") {
+      logItems.push({
+        kind: "pending",
+        dateText: "PENDIENTE",
+        title: "Confirmación de pago pendiente para habilitar el ingreso al taller.",
+        location: "",
+        obs: ""
+      });
+    } else if (svc.esperaIngreso) {
+      logItems.push({
+        kind: "done",
+        dateText: movPag ? formatShortDateTime(movPag.fec_mov, movPag.hor_mov) : formatShortDateTime(tk.fecha, tk.hora_inicio),
+        title: "Pago confirmado",
+        location: "",
+        obs: ""
+      });
+      logItems.push({
+        kind: "pending",
+        dateText: "PENDIENTE",
+        title: "Pagado · En espera de ingreso al taller (" + plantaLabel + ").",
+        location: "",
+        obs: ""
+      });
+    } else {
+      var fechaRec = movPag
+        ? formatShortDateTime(movPag.fec_mov, movPag.hor_mov)
+        : (svc.acciones.length > 0 ? formatTimestampShort(svc.acciones[0].fec_hora_fin) : formatShortDateTime(tk.fecha, tk.hora_inicio));
+      logItems.push({
+        kind: "done",
+        dateText: fechaRec,
+        title: "Equipo recibido",
+        location: "",
+        obs: ""
+      });
+    }
+
+    // Etapas del protocolo
+    etapas.forEach(function (et) {
+      var evsEtapa = svc.acciones.filter(function (ev) {
+        return ev.cod_accion.replace(/R\d*$/, "") === et.cod_accion;
+      });
+      if (evsEtapa.length > 0) {
+        evsEtapa.forEach(function (ev) {
+          var isFailEv = ev.estado_accion === "F";
+          logItems.push({
+            kind: isFailEv ? "fail" : "done",
+            dateText: formatTimestampShort(ev.fec_hora_fin),
+            title: et.desc_etapa + (ev.es_reproceso ? " (Reproceso)" : "") + (isFailEv ? " — Alerta detectada" : ""),
+            location: ev.cod_isla ? plantaLabel : "",
+            obs: ev.observacion ? ("Observación: " + ev.observacion) : ""
+          });
+        });
+        if (svc.protocolStatus.fallidas.indexOf(et.cod_accion) !== -1) {
+          logItems.push({
+            kind: "pending",
+            dateText: "PENDIENTE",
+            title: "Reproceso requerido para " + et.desc_etapa + " (" + et.cod_accion + ").",
+            location: "",
+            obs: ""
+          });
+        }
+      } else {
+        logItems.push({
+          kind: "pending",
+          dateText: "PENDIENTE",
+          title: et.desc_etapa + " (" + et.cod_accion + ")",
+          location: "",
+          obs: ""
+        });
+      }
+    });
+
+    if (tk.estado_ticket === "E") {
+      var ultEv = svc.acciones.length > 0 ? svc.acciones[svc.acciones.length - 1] : null;
+      logItems.push({
+        kind: "done",
+        dateText: ultEv ? formatTimestampShort(ultEv.fec_hora_fin) : formatShortDateTime(tk.fecha, tk.hora_fin),
+        title: "Mantenimiento ejecutado y listo para entrega.",
+        location: plantaLabel,
+        obs: ""
+      });
+    } else {
+      logItems.push({
+        kind: "pending",
+        dateText: "PENDIENTE",
+        title: "Equipo aún no entregado al cliente.",
+        location: "",
+        obs: ""
+      });
+    }
+
+    var logHtml =
+      '<div class="timeline-log">' +
+      logItems.map(function (item) {
+        var icon = item.kind === "done" ? "✓" : item.kind === "fail" ? "!" : "○";
+        return (
+          '<div class="timeline-log-item ' + item.kind + '">' +
+          (item.location ? '<div class="timeline-log-loc">📍 ' + esc(item.location) + '</div>' : '') +
+          '<div class="timeline-log-head">' + esc(icon + " " + item.dateText) + '</div>' +
+          '<div class="timeline-log-title">' + esc(item.title) + '</div>' +
+          (item.obs ? '<div class="timeline-log-obs">' + esc(item.obs) + '</div>' : '') +
+          '</div>'
+        );
+      }).join("") +
+      '</div>';
+
+    return (
+      '<div class="timeline-card" id="cliente-timeline-card">' +
+      '<div class="timeline-code-header">' +
+      '<h3 class="timeline-code-title">' + esc(tk.cod_ticket) + '</h3>' +
+      '<div class="timeline-code-sub">' + esc(srv ? (srv.cod_serv + " · " + srv.desc_serv) : "") + ' · ' + esc(formatDateDisplay(tk.fecha) + " " + formatTimeDisplay(tk.hora_inicio) + "–" + formatTimeDisplay(tk.hora_fin)) + '</div>' +
+      '</div>' +
+      '<div class="timeline-body">' +
+      '<div class="timeline-meta">' +
+      '<div><strong>Cliente:</strong> ' + esc(nombreCli) + '</div>' +
+      '<div><strong>DNI:</strong> <span class="mono">' + esc(currentSession.cod_cliente) + '</span></div>' +
+      '<div><strong>Equipo:</strong> <span class="mono">' + esc(svc.nro_serie) + '</span>' + (svc.activo && svc.activo.modelo ? ' · ' + esc(svc.activo.modelo) : '') + '</div>' +
+      '<div><strong>Tipo de mantenimiento:</strong> ' + esc(tipoMantLabel) + '</div>' +
+      '<div><strong>Isla / Taller:</strong> ' + esc(plantaLabel) + '</div>' +
+      '<div class="timeline-meta-tech-title">Técnicos involucrados: ' + esc(tecnicosLista.length ? tecnicosLista.join(" · ") : "Por asignar") + '</div>' +
+      '</div>' +
+      stepperHtml +
+      logHtml +
+      '<div class="timeline-footer">' +
+      '<button type="button" id="btn-timeline-back" class="btn btn-timeline-back">REGRESAR</button>' +
+      '</div>' +
+      '</div></div>'
+    );
+  }
+
+  function renderMisServicios() {
+    var body = document.getElementById("mis-servicios-body");
+    if (!body || !currentSession) return;
+    var ms = ui.misServicios;
+    var servicios = getClientServicesData(currentSession.tipo_doc, currentSession.cod_cliente);
+
+    if (ms.ticketSeleccionado) {
+      var seleccionado = servicios.find(function (s) { return s.ticket.cod_ticket === ms.ticketSeleccionado; });
+      if (seleccionado) {
+        body.innerHTML = renderServiceTimelineHtml(seleccionado);
+        document.getElementById("btn-timeline-back").onclick = function () {
+          ui.misServicios.ticketSeleccionado = null;
+          renderMisServicios();
+        };
+        return;
+      }
+      ms.ticketSeleccionado = null;
+    }
+
+    var reservas = servicios.filter(function (s) { return s.grupo === "reservas"; });
+    var enProceso = servicios.filter(function (s) { return s.grupo === "proceso"; });
+    var ejecutados = servicios.filter(function (s) { return s.grupo === "ejecutados"; });
+
+    var filtrados = ms.filtroEstado
+      ? servicios.filter(function (s) { return s.grupo === ms.filtroEstado; })
+      : servicios;
+
+    body.innerHTML =
+      '<div class="stat-grid">' +
+      '<div class="stat-box"><div class="stat-label">Reservas (pendiente pago)</div><div class="stat-value mono">' + reservas.length + '</div></div>' +
+      '<div class="stat-box"><div class="stat-label">Servicios en proceso</div><div class="stat-value mono">' + enProceso.length + '</div></div>' +
+      '<div class="stat-box"><div class="stat-label">Servicios ejecutados</div><div class="stat-value mono">' + ejecutados.length + '</div></div>' +
+      '</div>' +
+      '<div class="card">' +
+      '<div class="card-header">' +
+      '<h3 class="card-title">Mis reservas, servicios en proceso y ejecutados</h3>' +
+      '<span class="counter-chip">Total: <strong class="mono">' + filtrados.length + '</strong></span>' +
+      '</div>' +
+      '<div class="card-body">' +
+      '<div class="tabs-bar">' +
+      '<button type="button" class="tab-btn ' + (ms.filtroEstado === "" ? "active" : "") + '" data-msflt="">Todos (' + servicios.length + ')</button>' +
+      '<button type="button" class="tab-btn ' + (ms.filtroEstado === "proceso" ? "active" : "") + '" data-msflt="proceso">En proceso (' + enProceso.length + ')</button>' +
+      '<button type="button" class="tab-btn ' + (ms.filtroEstado === "reservas" ? "active" : "") + '" data-msflt="reservas">Reservas (' + reservas.length + ')</button>' +
+      '<button type="button" class="tab-btn ' + (ms.filtroEstado === "ejecutados" ? "active" : "") + '" data-msflt="ejecutados">Ejecutados (' + ejecutados.length + ')</button>' +
+      '</div>' +
+      (filtrados.length === 0
+        ? '<div class="empty-state">No hay servicios en esta categoría.</div>'
+        : '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
+          '<th>Ticket</th><th>Fecha y horario</th><th>Equipo</th><th>Servicio</th><th>Estado actual</th><th>Etapas</th><th>Seguimiento</th>' +
+          '</tr></thead><tbody>' +
+          filtrados.map(function (svc) {
+            var tk = svc.ticket;
+            var badgeCls = tk.estado_ticket === "E"
+              ? "badge-ok"
+              : tk.estado_ticket === "R"
+                ? "badge-warn"
+                : svc.esperaIngreso
+                  ? "badge-pending"
+                  : "badge-info";
+            return (
+              '<tr>' +
+              '<td class="mono strong">' + esc(tk.cod_ticket) + '</td>' +
+              '<td class="mono">' + esc(formatDateDisplay(tk.fecha) + " " + formatTimeDisplay(tk.hora_inicio) + "–" + formatTimeDisplay(tk.hora_fin)) + '</td>' +
+              '<td class="mono">' + esc(svc.nro_serie) + (svc.activo && svc.activo.modelo ? '<div class="subtle">' + esc(svc.activo.modelo) + '</div>' : '') + '</td>' +
+              '<td><span class="mono">' + esc(svc.servicio ? svc.servicio.cod_serv : "—") + '</span> · ' + esc(svc.servicio ? svc.servicio.desc_serv : "") + '</td>' +
+              '<td><span class="badge ' + badgeCls + '">' + esc(svc.estadoDetalle) + '</span></td>' +
+              '<td class="mono">' + (svc.totalEtapas > 0 ? (svc.realizadas + " / " + svc.totalEtapas) : "—") + '</td>' +
+              '<td><button type="button" class="btn btn-primary btn-sm btn-ver-timeline" data-ticket="' + esc(tk.cod_ticket) + '">Ver seguimiento</button></td>' +
+              '</tr>'
+            );
+          }).join("") +
+          '</tbody></table></div>') +
+      '</div></div>';
+
+    var fltBtns = body.querySelectorAll("[data-msflt]");
+    for (var fi = 0; fi < fltBtns.length; fi++) {
+      fltBtns[fi].onclick = function () {
+        ui.misServicios.filtroEstado = this.getAttribute("data-msflt");
+        renderMisServicios();
+      };
+    }
+
+    var tlBtns = body.querySelectorAll(".btn-ver-timeline");
+    for (var ti = 0; ti < tlBtns.length; ti++) {
+      tlBtns[ti].onclick = function () {
+        ui.misServicios.ticketSeleccionado = this.getAttribute("data-ticket");
+        renderMisServicios();
+      };
+    }
+  }
+
+  // --- Operario: Visor de tablas en vivo ---
+  function renderVisorVivo() {
+    var body = document.getElementById("visor-vivo-body");
+    if (!body) return;
+    var vv = ui.visorVivo;
+    var hl = state.ultimoCambioLive;
+
+    body.innerHTML =
+      '<div class="card" id="operario-live-visor">' +
+      '<div class="card-header"><h3 class="card-title">Visor de tablas en vivo</h3>' +
+      '<div class="btn-row">' +
+      (hl ? '<span class="badge badge-info">Último cambio: ' + esc(hl.evento) + '</span>' : '') +
+      '</div></div>' +
+      '<div class="card-body">' +
+      '<div class="tabs-bar">' +
+      '<button type="button" class="tab-btn ' + (vv.liveTab === "lotes" ? "active" : "") + '" data-livetab="lotes">Lotes</button>' +
+      '<button type="button" class="tab-btn ' + (vv.liveTab === "tickets" ? "active" : "") + '" data-livetab="tickets">Tickets</button>' +
+      '<button type="button" class="tab-btn ' + (vv.liveTab === "movimientos" ? "active" : "") + '" data-livetab="movimientos">Bitácora de movimientos</button>' +
+      '<button type="button" class="tab-btn ' + (vv.liveTab === "cuentas" ? "active" : "") + '" data-livetab="cuentas">CUENTA_MANTENIMIENTO</button>' +
+      '</div>' +
+      renderLiveTablesHtml(vv.liveTab) +
+      '</div></div>';
 
     var liveTabs = body.querySelectorAll("[data-livetab]");
     for (var l = 0; l < liveTabs.length; l++) {
-      liveTabs[l].onclick = function () { ui.venta.liveTab = this.getAttribute("data-livetab"); renderVenta(); };
+      liveTabs[l].onclick = function () {
+        ui.visorVivo.liveTab = this.getAttribute("data-livetab");
+        renderVisorVivo();
+      };
     }
+  }
+
+  // --- Operario: Monitoreo de técnicos (omite nombre y documento del cliente) ---
+  function renderMonitoreoTecnicos() {
+    var body = document.getElementById("monitoreo-tecnicos-body");
+    if (!body) return;
+    var mt = ui.monitoreoTecnicos;
+    var tecnicos = state.RECURSOS_TECNICOS || [];
+    var selTec = tecnicos.find(function (t) { return t.cod_tecnico === mt.cod_tecnico; }) || tecnicos[0] || null;
+    if (selTec) mt.cod_tecnico = selTec.cod_tecnico;
+
+    var historial = selTec ? getTechnicianHistory(selTec.cod_tecnico) : [];
+    var estTecLabel = { A: "A · Activo", V: "V · Vacaciones", I: "I · Inactivo" };
+
+    body.innerHTML =
+      '<div class="card">' +
+      '<div class="card-header"><h3 class="card-title">Seleccionar técnico (MAESTRA_TECNICOS compartida)</h3>' +
+      '<span class="counter-chip">Técnicos: <strong class="mono">' + tecnicos.length + '</strong></span></div>' +
+      '<div class="card-body">' +
+      '<div class="filter-bar">' +
+      '<div class="field"><label for="op-tec-select">Técnico asignado</label>' +
+      '<select id="op-tec-select" class="mono">' +
+      tecnicos.map(function (t) {
+        return '<option value="' + esc(t.cod_tecnico) + '"' + (selTec && selTec.cod_tecnico === t.cod_tecnico ? " selected" : "") + '>' + esc(t.cod_tecnico + " · " + t.nom_tecnico + " (" + t.cod_esp + " · " + (estTecLabel[t.estado] || t.estado) + ")") + '</option>';
+      }).join("") +
+      '</select></div>' +
+      '</div>' +
+      (selTec
+        ? '<div class="kv-grid">' +
+          '<div class="kv-item"><span class="kv-label">cod_tecnico</span><span class="kv-val mono strong">' + esc(selTec.cod_tecnico) + '</span></div>' +
+          '<div class="kv-item"><span class="kv-label">Nombre</span><span class="kv-val">' + esc(selTec.nom_tecnico) + '</span></div>' +
+          '<div class="kv-item"><span class="kv-label">cod_esp / tipo</span><span class="kv-val mono">' + esc(selTec.cod_esp + " · " + (selTec.tipo_tecnico === "S" ? "Senior" : "Junior")) + '</span></div>' +
+          '<div class="kv-item"><span class="kv-label">estado / tot_serv_realiz</span><span class="kv-val mono">' + esc((estTecLabel[selTec.estado] || selTec.estado) + " · " + (selTec.tot_serv_realiz || 0) + " realiz.") + '</span></div>' +
+          '</div>'
+        : '') +
+      '</div></div>' +
+      '<div class="card">' +
+      '<div class="card-header"><h3 class="card-title">Historial de atenciones del técnico</h3>' +
+      '<span class="counter-chip"><strong class="mono">' + historial.length + '</strong> registro(s)</span></div>' +
+      '<div class="card-body">' +
+      (historial.length === 0
+        ? '<div class="empty-state">Este técnico aún no registra atenciones en los tickets actuales.</div>'
+        : '<div class="table-wrap"><table class="compact-table"><thead><tr>' +
+          '<th>Fecha</th><th>Serie del equipo</th><th>Servicio</th><th>Protocolo</th><th>Estado</th><th>Duración</th>' +
+          '</tr></thead><tbody>' +
+          historial.map(function (h) {
+            var stCls = h.estado_ticket === "E" ? "badge-ok" : h.estado_ticket === "V" ? "badge-info" : "badge-warn";
+            return (
+              '<tr>' +
+              '<td class="mono">' + esc(formatDateDisplay(h.fecha)) + '</td>' +
+              '<td class="mono strong">' + esc(h.nro_serie) + '</td>' +
+              '<td><span class="mono strong">' + esc(h.cod_serv) + '</span> · ' + esc(h.desc_serv) + '</td>' +
+              '<td><span class="mono">' + esc(h.cod_protocolo) + '</span> · ' + esc(h.nom_protocolo) + '</td>' +
+              '<td><span class="badge ' + stCls + '">' + esc(h.estado_label) + '</span></td>' +
+              '<td class="mono">' + esc(formatDurationMinSec(h.duracion_seg)) + '</td>' +
+              '</tr>'
+            );
+          }).join("") +
+          '</tbody></table></div>') +
+      '</div></div>';
+
+    document.getElementById("op-tec-select").onchange = function (e) {
+      ui.monitoreoTecnicos.cod_tecnico = e.target.value;
+      renderMonitoreoTecnicos();
+    };
   }
 
   // --- 4. Trazabilidad en taller ---
@@ -3329,7 +4418,11 @@
         '<div class="form-grid">' +
         '<div class="field"><label>cod_accion</label><input id="tl-accion" class="mono" type="text" value="' + esc(tl.cod_accion) + '"></div>' +
         '<div class="field"><label>cod_isla</label><input id="tl-isla" class="mono" type="text" value="' + esc(tl.cod_isla) + '"></div>' +
-        '<div class="field"><label>cod_tecnico</label><input id="tl-tecnico" class="mono" type="text" value="' + esc(tl.cod_tecnico) + '"></div>' +
+        '<div class="field"><label>cod_tecnico</label><select id="tl-tecnico" class="mono">' +
+        state.RECURSOS_TECNICOS.filter(function (tc) { return tc.estado === "A" || tc.cod_tecnico === tl.cod_tecnico; }).map(function (tc) {
+          return '<option value="' + esc(tc.cod_tecnico) + '"' + (tl.cod_tecnico === tc.cod_tecnico ? " selected" : "") + '>' + esc(tc.cod_tecnico + " · " + tc.nom_tecnico) + '</option>';
+        }).join("") +
+        '</select></div>' +
         '<div class="field"><label>duracion_seg</label><input id="tl-duracion" class="mono" type="number" value="' + tl.duracion_seg + '"></div>' +
         '<div class="field"><label>cod_regla (sensor)</label><select id="tl-regla">' +
         '<option value="">Sin lectura de sensor</option>' +
@@ -3552,18 +4645,39 @@
     }
   }
 
-  // --- 5. Consulta crítica (siempre sincronizada con el estado actual) ---
+  // --- 5. Consulta crítica (siempre sincronizada con el estado actual; sin bitácora técnica para Cliente) ---
   function renderConsulta() {
     var body = document.getElementById("consulta-body");
     if (!body) return;
     var cs = ui.consulta;
-
-    if (cs.criterioActivo) {
-      var liveRes = searchCritical(cs.criterioActivo);
-      cs.resultado = liveRes.ok ? liveRes.consulta : null;
+    var isCliente = !!(currentSession && currentSession.role === "cliente");
+    if (isCliente) {
+      cs.tipo_doc = currentSession.tipo_doc;
+      cs.cod_cliente = currentSession.cod_cliente;
+      if (!cs.criterioActivo || cs.criterioActivo.modo !== "serie") {
+        cs.criterioActivo = {
+          modo: "documento",
+          tipo_doc: currentSession.tipo_doc,
+          cod_cliente: currentSession.cod_cliente,
+          nro_serie: cs.nro_serie
+        };
+      }
     }
 
-    var resHtml = "";
+    var liveError = "";
+    if (cs.criterioActivo) {
+      var liveRes = searchCritical(cs.criterioActivo);
+      if (liveRes.ok) {
+        cs.resultado = liveRes.consulta;
+      } else {
+        cs.resultado = null;
+        liveError = liveRes.error || "";
+      }
+    }
+
+    var resHtml = liveError
+      ? '<div class="callout callout-danger" id="cs-error-banner">' + esc(liveError) + '</div>'
+      : "";
     if (cs.resultado) {
       var r = cs.resultado;
       var sitClass = r.situacion === "OK" ? "callout-ok" : "callout-danger";
@@ -3575,11 +4689,11 @@
           '<div class="kv-item"><span class="kv-label">Cliente / Documento</span><span class="kv-val">' + esc(r.cliente.razon_nombre) + ' (<span class="mono">' + esc(r.cliente.tipo_doc + "-" + r.cliente.cod_cliente) + '</span>)</span></div>' +
           '<div class="kv-item"><span class="kv-label">Categoría</span><span class="kv-val mono strong">' + esc(r.cliente.cat_cliente) + '</span></div>' +
           '<div class="kv-item"><span class="kv-label">Monto acumulado proyectado</span><span class="kv-val mono strong">' + esc(formatMoney(ap.monto_proyectado)) + '</span><span class="subtle">Base cierre ' + esc(formatDateDisplay(ap.fec_corte_base)) + ': ' + esc(formatMoney(ap.base_monto)) + '</span></div>' +
-          '<div class="kv-item"><span class="kv-label">Servicios proyectados (solic / rlz / pend / anu)</span><span class="kv-val mono strong">' + ap.solic_proyectado + ' / ' + ap.rlz_proyectado + ' / ' + ap.pend_proyectado + ' / ' + ap.anu_proyectado + '</span><span class="subtle">Preconsolidado ' + ap.base_solic + '/' + ap.base_rlz + '/' + ap.base_pend + '/' + ap.base_anu + ' + mov. del día</span></div>' +
+          '<div class="kv-item"><span class="kv-label">Servicios proyectados (solic / rlz / pend / anu)</span><span class="kv-val mono strong">' + ap.solic_proyectado + ' / ' + ap.rlz_proyectado + ' / ' + ap.pend_proyectado + ' / ' + ap.anu_proyectado + '</span></div>' +
           '</div>'
         : '<div class="kv-grid">' +
           '<div class="kv-item"><span class="kv-label">Cliente</span><span class="kv-val">Sin ficha preconsolidada en MAESTRA_CLIENTES</span></div>' +
-          '<div class="kv-item"><span class="kv-label">Movimientos del día (monto / solic / pend / anu)</span><span class="kv-val mono">' + esc(formatMoney(ap.monto_proyectado)) + ' · ' + ap.solic_proyectado + ' / ' + ap.pend_proyectado + ' / ' + ap.anu_proyectado + '</span></div>' +
+          '<div class="kv-item"><span class="kv-label">Servicios (monto / solic / pend / anu)</span><span class="kv-val mono">' + esc(formatMoney(ap.monto_proyectado)) + ' · ' + ap.solic_proyectado + ' / ' + ap.pend_proyectado + ' / ' + ap.anu_proyectado + '</span></div>' +
           '</div>';
 
       var activosBlock = r.activos.length === 0
@@ -3601,7 +4715,9 @@
 
       function renderTicketsTable(lista, emptyMsg) {
         if (lista.length === 0) return '<div class="empty-state">' + esc(emptyMsg) + '</div>';
-        return '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_ticket</th><th>lote / serv</th><th>fecha / horario</th><th>hora estimada</th><th>serie</th><th>estado / cuenta</th><th>último movimiento</th><th>etapa / avance</th><th>último sensor</th></tr></thead><tbody>' +
+        return '<div class="table-wrap"><table class="compact-table"><thead><tr><th>cod_ticket</th><th>lote / serv</th><th>fecha / horario</th><th>hora estimada</th><th>serie</th><th>estado / cuenta</th>' +
+          (isCliente ? '' : '<th>último movimiento</th>') +
+          '<th>etapa / avance</th><th>último sensor</th></tr></thead><tbody>' +
           lista.map(function (td) {
             var tk = td.ticket;
             var senTxt = td.ultimo_sensor
@@ -3617,7 +4733,7 @@
               '<td class="mono strong">' + esc(formatTimeDisplay(td.hora_estimada)) + '</td>' +
               '<td class="mono">' + esc(td.nro_serie || "—") + '</td>' +
               '<td><span class="badge ' + (tk.estado_ticket === "R" ? "badge-warn" : tk.estado_ticket === "E" ? "badge-ok" : "badge-info") + '">' + esc(tk.estado_ticket) + '</span><div class="subtle mono">' + esc(ctaTxt) + '</div></td>' +
-              '<td class="mono">' + esc(movTxt) + '</td>' +
+              (isCliente ? '' : '<td class="mono">' + esc(movTxt) + '</td>') +
               '<td>' + esc(td.etapa_actual) + '<div class="subtle">' + esc(td.etapas_texto) + (td.avance_pct !== null ? ' (' + td.avance_pct + '%)' : '') + '</div></td>' +
               '<td>' + senTxt + '</td>' +
               '</tr>'
@@ -3632,14 +4748,18 @@
           renderTicketsTable(r.tickets_ejecutados, "") + '</div></div>'
         : '';
 
-      var movBlock = r.movimientos_online.length === 0
-        ? '<div class="subtle">Sin movimientos online del día registrados para este criterio.</div>'
-        : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>correlativo</th><th>estado</th><th>cod_ticket</th><th>nro_serie</th><th class="num">mto_operac</th><th>fecha / hora</th></tr></thead><tbody>' +
-          r.movimientos_online.map(function (m) {
-            var movBadgeCls = m.estado_trx === "V" ? "badge-ok" : m.estado_trx === "R" ? "badge-warn" : m.estado_trx === "A" ? "badge-danger" : "badge-info";
-            return '<tr><td class="mono strong">' + esc(m.corr) + '</td><td><span class="badge ' + movBadgeCls + '">' + esc(formatMovementStateLabel(m.estado_trx)) + '</span></td><td class="mono">' + esc(m.cod_ticket) + '</td><td class="mono">' + esc(m.nro_serie) + '</td><td class="num">' + esc(formatMoney(m.mto_operac)) + '</td><td class="mono">' + esc(formatDateDisplay(m.fec_mov) + " " + formatTimeDisplay(m.hor_mov)) + '</td></tr>';
-          }).join("") +
-          '</tbody></table></div>';
+      var movCardHtml = "";
+      if (!isCliente) {
+        var movBlock = r.movimientos_online.length === 0
+          ? '<div class="subtle">Sin movimientos online del día registrados para este criterio.</div>'
+          : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>correlativo</th><th>estado</th><th>cod_ticket</th><th>nro_serie</th><th class="num">mto_operac</th><th>fecha / hora</th></tr></thead><tbody>' +
+            r.movimientos_online.map(function (m) {
+              var movBadgeCls = m.estado_trx === "V" ? "badge-ok" : m.estado_trx === "R" ? "badge-warn" : m.estado_trx === "A" ? "badge-danger" : "badge-info";
+              return '<tr><td class="mono strong">' + esc(m.corr) + '</td><td><span class="badge ' + movBadgeCls + '">' + esc(formatMovementStateLabel(m.estado_trx)) + '</span></td><td class="mono">' + esc(m.cod_ticket) + '</td><td class="mono">' + esc(m.nro_serie) + '</td><td class="num">' + esc(formatMoney(m.mto_operac)) + '</td><td class="mono">' + esc(formatDateDisplay(m.fec_mov) + " " + formatTimeDisplay(m.hor_mov)) + '</td></tr>';
+            }).join("") +
+            '</tbody></table></div>';
+        movCardHtml = '<div class="card"><div class="card-header"><h3 class="card-title">Movimientos del día</h3></div><div class="card-body">' + movBlock + '</div></div>';
+      }
 
       resHtml =
         '<div class="callout ' + sitClass + '">' +
@@ -3650,30 +4770,35 @@
           ? '<ul style="margin:6px 0 0 18px">' + r.motivos_alerta.map(function (m) { return '<li>' + esc(m) + '</li>'; }).join("") + '</ul>'
           : '<div style="margin-top:4px">Sin incidencias ni preventivos vencidos detectados.</div>') +
         '</div>' +
-        '<div class="card"><div class="card-header"><h3 class="card-title">Ficha del cliente (corte nocturno + movimientos del día)</h3></div><div class="card-body">' + clienteBlock + '</div></div>' +
-        '<div class="grid-2">' +
-        '<div class="card"><div class="card-header"><h3 class="card-title">Equipos registrados</h3></div><div class="card-body">' + activosBlock + '</div></div>' +
-        '<div class="card"><div class="card-header"><h3 class="card-title">Movimientos del día</h3></div><div class="card-body">' + movBlock + '</div></div>' +
-        '</div>' +
+        '<div class="card"><div class="card-header"><h3 class="card-title">Resumen de mi cuenta</h3></div><div class="card-body">' + clienteBlock + '</div></div>' +
+        (isCliente
+          ? '<div class="card"><div class="card-header"><h3 class="card-title">Mis equipos registrados</h3></div><div class="card-body">' + activosBlock + '</div></div>'
+          : '<div class="grid-2"><div class="card"><div class="card-header"><h3 class="card-title">Equipos registrados</h3></div><div class="card-body">' + activosBlock + '</div></div>' + movCardHtml + '</div>') +
         '<div class="card"><div class="card-header"><h3 class="card-title">Tickets vigentes (R / V)</h3></div><div class="card-body">' + ticketsBlock + '</div></div>' +
         ejecutadosBlock;
     }
 
+    var atajosConsultaHtml = isCliente
+      ? '<button type="button" id="btn-cs-doc-fiel" class="btn btn-sm">Mi cuenta 01-45892134</button>' +
+        '<button type="button" id="btn-cs-serie-cel001" class="btn btn-sm">Serie CEL001</button>' +
+        '<button type="button" id="btn-cs-serie-cel002" class="btn btn-sm">Serie CEL002</button>'
+      : '<button type="button" id="btn-cs-doc-fiel" class="btn btn-sm">Doc. 01-45892134</button>' +
+        '<button type="button" id="btn-cs-doc-7210" class="btn btn-sm">Doc. 01-72104598</button>' +
+        '<button type="button" id="btn-cs-serie-cel001" class="btn btn-sm">Serie CEL001</button>' +
+        '<button type="button" id="btn-cs-serie-cel003" class="btn btn-sm">Serie CEL003</button>';
+
     body.innerHTML =
       '<div class="card">' +
-      '<div class="card-header"><h3 class="card-title">Buscador unificado (por documento o por serie)</h3><span class="subtle">Actualizado automáticamente con cada movimiento</span></div>' +
+      '<div class="card-header"><h3 class="card-title">Buscador de situación (por cuenta o por serie)</h3><span class="subtle">Actualizado con tu estado actual</span></div>' +
       '<div class="card-body">' +
       '<div class="btn-row" style="margin-bottom:10px">' +
       '<span class="subtle">Consultas rápidas:</span>' +
-      '<button type="button" id="btn-cs-doc-fiel" class="btn btn-sm">Doc. 01-45892134</button>' +
-      '<button type="button" id="btn-cs-doc-7210" class="btn btn-sm">Doc. 01-72104598</button>' +
-      '<button type="button" id="btn-cs-serie-cel001" class="btn btn-sm">Serie CEL001</button>' +
-      '<button type="button" id="btn-cs-serie-cel003" class="btn btn-sm">Serie CEL003</button>' +
+      atajosConsultaHtml +
       '</div>' +
       '<div class="form-grid">' +
-      '<div class="field"><label>Modo de búsqueda</label><select id="cs-modo"><option value="documento"' + (cs.modo === "documento" ? " selected" : "") + '>Por documento (tipo_doc + cod_cliente)</option><option value="serie"' + (cs.modo === "serie" ? " selected" : "") + '>Por serie (nro_serie)</option></select></div>' +
-      '<div class="field"><label>tipo_doc</label><select id="cs-tipodoc"' + (cs.modo === "serie" ? " disabled" : "") + '><option value="01"' + (cs.tipo_doc === "01" ? " selected" : "") + '>01 · DNI</option><option value="06"' + (cs.tipo_doc === "06" ? " selected" : "") + '>06 · RUC</option></select></div>' +
-      '<div class="field"><label>cod_cliente</label><input id="cs-cliente" class="mono" type="text" value="' + esc(cs.cod_cliente) + '"' + (cs.modo === "serie" ? " disabled" : "") + '></div>' +
+      '<div class="field"><label>Modo de búsqueda</label><select id="cs-modo"><option value="documento"' + (cs.modo === "documento" ? " selected" : "") + '>Por documento (mi cuenta)</option><option value="serie"' + (cs.modo === "serie" ? " selected" : "") + '>Por serie de equipo (nro_serie)</option></select></div>' +
+      '<div class="field"><label>tipo_doc</label><select id="cs-tipodoc"' + ((cs.modo === "serie" || isCliente) ? " disabled" : "") + '><option value="01"' + (cs.tipo_doc === "01" ? " selected" : "") + '>01 · DNI</option><option value="06"' + (cs.tipo_doc === "06" ? " selected" : "") + '>06 · RUC</option></select></div>' +
+      '<div class="field"><label>cod_cliente</label><input id="cs-cliente" class="mono" type="text" value="' + esc(cs.cod_cliente) + '"' + ((cs.modo === "serie" || isCliente) ? " disabled readonly" : "") + '></div>' +
       '<div class="field"><label>nro_serie</label><input id="cs-serie" class="mono" type="text" value="' + esc(cs.nro_serie) + '"' + (cs.modo === "documento" ? " disabled" : "") + '></div>' +
       '</div>' +
       '<div class="btn-row" style="margin-top:12px"><button type="button" id="btn-cs-buscar" class="btn btn-primary">Consultar</button></div>' +
@@ -3683,8 +4808,10 @@
     document.getElementById("cs-modo").onchange = function (e) { ui.consulta.modo = e.target.value; renderConsulta(); };
     document.getElementById("btn-cs-buscar").onclick = function () {
       ui.consulta.modo = document.getElementById("cs-modo").value;
-      ui.consulta.tipo_doc = document.getElementById("cs-tipodoc").value;
-      ui.consulta.cod_cliente = document.getElementById("cs-cliente").value.trim();
+      if (!isCliente) {
+        ui.consulta.tipo_doc = document.getElementById("cs-tipodoc").value;
+        ui.consulta.cod_cliente = document.getElementById("cs-cliente").value.trim();
+      }
       ui.consulta.nro_serie = document.getElementById("cs-serie").value.trim().toUpperCase();
       ui.consulta.criterioActivo = {
         modo: ui.consulta.modo,
@@ -3708,25 +4835,40 @@
       ui.consulta.criterioActivo = { modo: "documento", tipo_doc: "01", cod_cliente: "45892134", nro_serie: ui.consulta.nro_serie };
       renderConsulta();
     };
-    document.getElementById("btn-cs-doc-7210").onclick = function () {
-      ui.consulta.modo = "documento";
-      ui.consulta.tipo_doc = "01";
-      ui.consulta.cod_cliente = "72104598";
-      ui.consulta.criterioActivo = { modo: "documento", tipo_doc: "01", cod_cliente: "72104598", nro_serie: ui.consulta.nro_serie };
-      renderConsulta();
-    };
+    var btn7210 = document.getElementById("btn-cs-doc-7210");
+    if (btn7210) {
+      btn7210.onclick = function () {
+        ui.consulta.modo = "documento";
+        ui.consulta.tipo_doc = "01";
+        ui.consulta.cod_cliente = "72104598";
+        ui.consulta.criterioActivo = { modo: "documento", tipo_doc: "01", cod_cliente: "72104598", nro_serie: ui.consulta.nro_serie };
+        renderConsulta();
+      };
+    }
     document.getElementById("btn-cs-serie-cel001").onclick = function () {
       ui.consulta.modo = "serie";
       ui.consulta.nro_serie = "CEL001";
       ui.consulta.criterioActivo = { modo: "serie", tipo_doc: ui.consulta.tipo_doc, cod_cliente: ui.consulta.cod_cliente, nro_serie: "CEL001" };
       renderConsulta();
     };
-    document.getElementById("btn-cs-serie-cel003").onclick = function () {
-      ui.consulta.modo = "serie";
-      ui.consulta.nro_serie = "CEL003";
-      ui.consulta.criterioActivo = { modo: "serie", tipo_doc: ui.consulta.tipo_doc, cod_cliente: ui.consulta.cod_cliente, nro_serie: "CEL003" };
-      renderConsulta();
-    };
+    var btnCel002 = document.getElementById("btn-cs-serie-cel002");
+    if (btnCel002) {
+      btnCel002.onclick = function () {
+        ui.consulta.modo = "serie";
+        ui.consulta.nro_serie = "CEL002";
+        ui.consulta.criterioActivo = { modo: "serie", tipo_doc: ui.consulta.tipo_doc, cod_cliente: ui.consulta.cod_cliente, nro_serie: "CEL002" };
+        renderConsulta();
+      };
+    }
+    var btnCel003 = document.getElementById("btn-cs-serie-cel003");
+    if (btnCel003) {
+      btnCel003.onclick = function () {
+        ui.consulta.modo = "serie";
+        ui.consulta.nro_serie = "CEL003";
+        ui.consulta.criterioActivo = { modo: "serie", tipo_doc: ui.consulta.tipo_doc, cod_cliente: ui.consulta.cod_cliente, nro_serie: "CEL003" };
+        renderConsulta();
+      };
+    }
   }
 
   // --- 6. Indicadores ---
@@ -3849,6 +4991,42 @@
   }
 
   function bindGlobalEvents() {
+    var loginForm = document.getElementById("login-form");
+    if (loginForm) {
+      loginForm.onsubmit = function (e) {
+        if (e && typeof e.preventDefault === "function") e.preventDefault();
+        var userInp = document.getElementById("login-user");
+        var passInp = document.getElementById("login-pass");
+        var errBox = document.getElementById("login-error");
+        var res = login(userInp ? userInp.value : "", passInp ? passInp.value : "");
+        if (!res.ok) {
+          if (errBox) {
+            errBox.textContent = res.error;
+            errBox.hidden = false;
+          }
+        } else {
+          if (errBox) {
+            errBox.textContent = "";
+            errBox.hidden = true;
+          }
+          if (userInp) userInp.value = "";
+          if (passInp) passInp.value = "";
+        }
+      };
+    }
+
+    var logoutBtn = document.getElementById("btn-logout");
+    if (logoutBtn) {
+      logoutBtn.onclick = function () {
+        logout();
+        var errBox = document.getElementById("login-error");
+        if (errBox) {
+          errBox.textContent = "";
+          errBox.hidden = true;
+        }
+      };
+    }
+
     var menuToggle = document.getElementById("btn-menu-toggle");
     if (menuToggle) {
       menuToggle.onclick = function () {
@@ -3861,16 +5039,6 @@
     var backdrop = document.getElementById("sidebar-backdrop");
     if (backdrop) {
       backdrop.onclick = function () { setMobileMenuOpen(false); };
-    }
-
-    var navBtns = document.querySelectorAll("#sidebar-nav .nav-item");
-    for (var i = 0; i < navBtns.length; i++) {
-      navBtns[i].onclick = function () {
-        ui.activeView = this.getAttribute("data-view");
-        showToast("", "info");
-        setMobileMenuOpen(false);
-        renderAll();
-      };
     }
 
     var catTabs = document.querySelectorAll("#catalogos-tabs .tab-btn");
@@ -3891,6 +5059,10 @@
     }
   }
 
+  if (currentSession) {
+    applyRoleDefaults(currentSession);
+  }
+
   if (typeof document !== "undefined") {
     document.addEventListener("DOMContentLoaded", function () {
       bindGlobalEvents();
@@ -3901,6 +5073,11 @@
   global.AppEngine = {
     getState: function () { return state; },
     getUi: function () { return ui; },
+    login: login,
+    logout: logout,
+    getSession: getSession,
+    canAccessView: canAccessView,
+    navigateTo: navigateTo,
     resetDemo: resetDemo,
     renderAll: renderAll,
     getProtocolDuration: getProtocolDuration,
@@ -3917,6 +5094,8 @@
     registerAdditionalFailure: registerAdditionalFailure,
     closeWorkshopTicket: closeWorkshopTicket,
     searchCritical: searchCritical,
+    getClientServicesData: getClientServicesData,
+    getTechnicianHistory: getTechnicianHistory,
     getAvailableKpiPeriods: getAvailableKpiPeriods,
     getKpiData: getKpiData,
     evaluateSensorRule: evaluateSensorRule
