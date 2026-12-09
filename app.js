@@ -100,6 +100,17 @@
     }
   };
 
+  function getLimaTomorrowYmd() {
+    return typeof global.getLimaDateYmd === "function" ? global.getLimaDateYmd(1) : "20261026";
+  }
+
+  function getLimaTodayYmd() {
+    return typeof global.getLimaDateYmd === "function" ? global.getLimaDateYmd(0) : "20261025";
+  }
+
+  function getLimaTomorrowIso() {
+    return typeof global.getLimaDateIso === "function" ? global.getLimaDateIso(1) : "2026-10-26";
+  }
   var state = loadState();
   var currentSession = loadSession();
 
@@ -125,11 +136,11 @@
     venta: {
       canalActivo: WEB_CANAL_CODE,
       tipo_doc: "01",
-      cod_cliente: "45892134",
-      fecha_deseada: "20261025",
-      cod_serv: "SRV002",
-      nro_serie: "CEL001",
-      cod_familia: "CEL",
+      cod_cliente: "",
+      fecha_deseada: getLimaTomorrowYmd(),
+      cod_serv: "",
+      nro_serie: "",
+      cod_familia: "",
       cotizacion: null,
       cotizacionFirma: "",
       cotizacionInvalida: false,
@@ -401,11 +412,26 @@
         prrMax = Math.max(prrMax, parseInt(savedState.BITACORA_ACCIONES_MTO[api].prr, 10) || 0);
       }
 
-      var demoLoteIds = ["20260004", "20260006", "20260007"];
+      var demoLoteIds = ["20260004", "20260006", "20260007", "20260101", "20260102", "20260103", "20260104", "20260105"];
+      var tomorrowDemo = getLimaTomorrowYmd();
+      var todayDemo = getLimaTodayYmd();
+      var futureDemoIds = { "20260101": true, "20260102": true, "20260103": true, "20260104": true, "20260105": true };
       for (var dl = 0; dl < demoLoteIds.length; dl++) {
         var dlId = demoLoteIds[dl];
         var seedLote = seed.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === dlId; });
-        if (!seedLote || loteIndex[dlId]) continue;
+        if (!seedLote) continue;
+        if (loteIndex[dlId]) {
+          if (futureDemoIds[dlId]) {
+            var existingLote = savedState.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === dlId; });
+            if (existingLote && existingLote.tot_res === 0 && existingLote.tot_vend === 0 && existingLote.tot_disp === 1 && existingLote.fecha <= todayDemo) {
+              existingLote.fecha = tomorrowDemo;
+              var existingTk = savedState.MAESTRA_TICKETS.find(function (t) { return t.cod_lote === dlId && t.estado_ticket === "D"; });
+              if (existingTk) existingTk.fecha = tomorrowDemo;
+              changed = true;
+            }
+          }
+          continue;
+        }
         var seedTk = seed.MAESTRA_TICKETS.find(function (t) { return t.cod_lote === dlId; });
         var seedCta = seed.CUENTA_MANTENIMIENTO.find(function (c) { return c.cod_lote === dlId; });
         if (!seedTk || ticketIndex[seedTk.cod_ticket] || (seedCta && ctaIndex[seedCta.cod_cta_mto])) continue;
@@ -486,13 +512,12 @@
     if (!sess || !ROLE_CONFIG[sess.role]) return;
     ui.activeView = ROLE_CONFIG[sess.role].defaultView;
     if (sess.role === "cliente") {
-      ui.venta.tipo_doc = sess.tipo_doc;
-      ui.venta.cod_cliente = sess.cod_cliente;
-      var info = getClientRegisteredAssets(state, sess.tipo_doc, sess.cod_cliente);
-      if (info.activos.length > 0 && !info.activos.some(function (a) { return a.nro_serie === ui.venta.nro_serie; })) {
-        ui.venta.nro_serie = info.activos[0].nro_serie;
-        ui.venta.cod_familia = info.activos[0].cod_familia || "CEL";
-      }
+      ui.venta.tipo_doc = "01";
+      ui.venta.cod_cliente = "";
+      ui.venta.fecha_deseada = getLimaTomorrowYmd();
+      ui.venta.nro_serie = "";
+      ui.venta.cod_familia = "";
+      ui.venta.cod_serv = "";
       ui.venta.cotizacion = null;
       ui.venta.cotizacionFirma = "";
       ui.venta.cotizacionInvalida = false;
@@ -504,12 +529,12 @@
       ui.consulta.modo = "documento";
       ui.consulta.tipo_doc = sess.tipo_doc;
       ui.consulta.cod_cliente = sess.cod_cliente;
-      ui.consulta.nro_serie = ui.venta.nro_serie || "CEL001";
+      ui.consulta.nro_serie = "CEL001";
       ui.consulta.criterioActivo = {
         modo: "documento",
         tipo_doc: sess.tipo_doc,
         cod_cliente: sess.cod_cliente,
-        nro_serie: ui.consulta.nro_serie
+        nro_serie: "CEL001"
       };
       refreshActiveConsulta();
     } else if (sess.role === "gerente") {
@@ -667,6 +692,12 @@
     safeSetStorage(STORAGE_KEY, JSON.stringify(state));
     ui.servicioEditando = null;
     ui.batchLoteSeleccionado = "";
+    ui.venta.tipo_doc = "01";
+    ui.venta.cod_cliente = "";
+    ui.venta.fecha_deseada = getLimaTomorrowYmd();
+    ui.venta.nro_serie = "";
+    ui.venta.cod_familia = "";
+    ui.venta.cod_serv = "";
     ui.venta.cotizacion = null;
     ui.venta.cotizacionFirma = "";
     ui.venta.cotizacionInvalida = false;
@@ -763,12 +794,43 @@
     return s || "—";
   }
 
+  function formatDateIso(yyyymmdd) {
+    var s = normalizeDateInput(yyyymmdd);
+    if (/^\d{8}$/.test(s)) {
+      return s.slice(0, 4) + "-" + s.slice(4, 6) + "-" + s.slice(6, 8);
+    }
+    return "";
+  }
+
   function normalizeDateInput(val) {
     var s = String(val || "").trim();
     if (/^\d{8}$/.test(s)) return s;
+    var iso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (iso) return iso[1] + iso[2] + iso[3];
     var m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
     if (m) return m[3] + m[2] + m[1];
     return s;
+  }
+
+  function isValidCalendarYmd(ymd) {
+    if (!/^\d{8}$/.test(ymd)) return false;
+    var y = parseInt(ymd.slice(0, 4), 10);
+    var m = parseInt(ymd.slice(4, 6), 10);
+    var d = parseInt(ymd.slice(6, 8), 10);
+    var dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === m && dt.getUTCDate() === d;
+  }
+
+  function validateFutureDateLima(fechaVal) {
+    var ymd = normalizeDateInput(fechaVal);
+    if (!isValidCalendarYmd(ymd)) {
+      return "Ingresa una fecha deseada válida desde el calendario.";
+    }
+    var tomorrowYmd = getLimaTomorrowYmd();
+    if (ymd < tomorrowYmd) {
+      return "La fecha deseada debe ser a partir de mañana (" + formatDateDisplay(tomorrowYmd) + ", hora de Lima). Hoy y fechas anteriores no están permitidas.";
+    }
+    return null;
   }
 
   function nowTimestamp17() {
@@ -1042,6 +1104,20 @@
       if (!/^\d{11}$/.test(doc)) return "Para RUC, el número de documento debe tener exactamente 11 dígitos numéricos.";
     } else if (tipoDoc === "04") {
       if (!/^[A-Z0-9]{9,12}$/i.test(doc)) return "Para Carné de extranjería, el número de documento debe tener entre 9 y 12 caracteres alfanuméricos.";
+    } else {
+      return "Tipo de documento no válido. Elige DNI, RUC o Carné de extranjería.";
+    }
+    return null;
+  }
+
+  function validateVentaDocument(tipoDoc, codCliente) {
+    var doc = String(codCliente || "").trim();
+    if (tipoDoc === "01") {
+      if (!/^\d{7}$/.test(doc)) return "Para DNI, ingresa exactamente 7 dígitos numéricos.";
+    } else if (tipoDoc === "06") {
+      if (!/^\d{11}$/.test(doc)) return "Para RUC, ingresa exactamente 11 dígitos numéricos.";
+    } else if (tipoDoc === "04") {
+      if (!/^\d{8}$/.test(doc)) return "Para Carné de extranjería, ingresa exactamente 8 dígitos numéricos.";
     } else {
       return "Tipo de documento no válido. Elige DNI, RUC o Carné de extranjería.";
     }
@@ -1545,11 +1621,10 @@
     var nroSerie = String(params.nro_serie || "").trim().toUpperCase();
     var codFamilia = String(params.cod_familia || "CEL").trim().toUpperCase();
 
-    var docErr = validateDocument(tipoDoc, codCliente);
+    var docErr = validateVentaDocument(tipoDoc, codCliente);
     if (docErr) return { ok: false, error: docErr };
-    if (!/^\d{8}$/.test(fechaDeseada)) {
-      return { ok: false, error: "La fecha deseada debe tener formato DD/MM/AAAA o AAAAMMDD." };
-    }
+    var dateErr = validateFutureDateLima(fechaDeseada);
+    if (dateErr) return { ok: false, error: dateErr };
 
     var isClienteSession = !!(currentSession && currentSession.role === "cliente");
     var ownerTipo = isClienteSession ? currentSession.tipo_doc : tipoDoc;
@@ -1693,9 +1768,13 @@
     var fechaDeseadaParam = normalizeDateInput(params.fecha_deseada || "");
     var codServParam = String(params.cod_serv || "").trim();
 
-    var docErr = validateDocument(tipoDoc, codCliente);
+    var docErr = validateVentaDocument(tipoDoc, codCliente);
     if (docErr) return { ok: false, error: docErr };
-    if (!nroSerie) return { ok: false, error: "Debes indicar el número de serie del equipo para reservar." };
+    if (fechaDeseadaParam) {
+      var dateErr = validateFutureDateLima(fechaDeseadaParam);
+      if (dateErr) return { ok: false, error: dateErr };
+    }
+    if (!nroSerie) return { ok: false, error: "Debes elegir el número de serie del equipo para reservar." };
 
     var isClienteSession = !!(currentSession && currentSession.role === "cliente");
     var ownerTipo = isClienteSession ? currentSession.tipo_doc : tipoDoc;
@@ -1716,6 +1795,8 @@
 
       var lote = draft.MAESTRA_LOTE_TICKETS.find(function (l) { return l.cod_lote === codLote; });
       if (!lote) return { ok: false, error: "El turno seleccionado ya no está disponible. Vuelve a cotizar." };
+      var loteDateErr = validateFutureDateLima(lote.fecha);
+      if (loteDateErr) return { ok: false, error: loteDateErr };
       if (fechaDeseadaParam && lote.fecha !== fechaDeseadaParam) {
         return { ok: false, error: "El horario elegido no corresponde a la fecha deseada. Vuelve a cotizar." };
       }
@@ -3951,7 +4032,8 @@
           : ' <span class="subtle">(' + esc(getFamilyName(state, q.cod_familia)) + ')</span>');
 
       var lotesDispHtml = q.lotes_disponibles.length === 0
-        ? '<div class="callout callout-warn" id="venta-sin-horarios" style="margin-bottom:0">No hay horarios disponibles para esta fecha. Elige otra fecha para volver a cotizar</div>'
+        ? '<div class="callout callout-warn" id="venta-sin-horarios">No hay horarios disponibles para esta fecha. Elige otra fecha para volver a cotizar</div>' +
+          '<div class="btn-row"><button type="button" id="btn-reservar-sin-turno" class="btn btn-primary btn-sm" disabled>Reservar turno</button></div>'
         : '<div class="table-wrap"><table class="compact-table"><thead><tr><th>Lote</th><th>Fecha</th><th>Horario</th><th class="num">Cupos disponibles</th><th>Disponibilidad</th><th>Acción</th></tr></thead><tbody>' +
           q.lotes_disponibles.map(function (item) {
             var l = item.lote;
@@ -4013,60 +4095,27 @@
 
     var categoriaDisplay = activoMatch
       ? getFamilyName(state, activoMatch.cod_familia)
-      : esSerieAjena
-        ? "Equipo registrado en otra cuenta"
-        : serieActual
-          ? "Sin registrar"
-          : "Ingresa o elige una serie";
+      : "Selecciona un equipo";
 
     var docPlaceholder = v.tipo_doc === "06"
-      ? "Ej. 20548791234"
+      ? "11 dígitos (ej. 00123456789)"
       : v.tipo_doc === "04"
-        ? "Ej. CE00991122"
-        : "Ej. 45892134";
+        ? "8 dígitos (ej. 00123456)"
+        : "7 dígitos (ej. 0123456)";
 
-    var datalistHtml = '<datalist id="venta-series-list">' +
+    var docInlineErr = v.cod_cliente ? validateVentaDocument(v.tipo_doc, v.cod_cliente) : "";
+    var tomorrowIso = getLimaTomorrowIso();
+    var fechaIsoVal = formatDateIso(v.fecha_deseada) || tomorrowIso;
+    var fechaInlineErr = validateFutureDateLima(v.fecha_deseada) || "";
+
+    var serieSelectHtml =
+      '<select id="venta-serie" class="mono">' +
+      '<option value=""' + (!serieActual ? ' selected' : '') + '>Seleccionar</option>' +
       ownAssets.map(function (a) {
-        return '<option value="' + esc(a.nro_serie) + '">' + esc((a.modelo ? a.modelo + " · " : "") + getFamilyName(state, a.cod_familia)) + '</option>';
+        var optLabel = a.nro_serie + (a.modelo ? " · " + a.modelo : "");
+        return '<option value="' + esc(a.nro_serie) + '"' + (String(a.nro_serie || "").toUpperCase() === serieActual ? ' selected' : '') + '>' + esc(optLabel) + '</option>';
       }).join("") +
-      '</datalist>';
-
-    var chipsEquiposHtml = ownAssets.length > 0
-      ? '<div class="chip-row"><span class="subtle">Mis equipos registrados:</span>' +
-        ownAssets.map(function (a) {
-          var isAct = String(a.nro_serie || "").toUpperCase() === serieActual;
-          return '<button type="button" class="btn btn-sm btn-pick-serie' + (isAct ? ' btn-primary' : '') + '" data-serie="' + esc(a.nro_serie) + '">' + esc(a.nro_serie + " · " + getFamilyName(state, a.cod_familia)) + '</button>';
-        }).join("") +
-        '</div>'
-      : '';
-
-    var registroNoticeHtml = "";
-    if (esSerieAjena) {
-      registroNoticeHtml = '<div class="callout callout-danger" style="margin-top:10px;margin-bottom:0">Este número de serie pertenece a otra cuenta. Ingresa uno de tus equipos o registra una serie propia nueva.</div>';
-    } else if (esSerieNueva) {
-      registroNoticeHtml =
-        '<div id="venta-unregistered-notice" class="callout callout-info" style="margin-top:10px;margin-bottom:0">' +
-        '<div class="btn-row" style="justify-content:space-between">' +
-        '<span>El equipo <strong class="mono">' + esc(serieActual) + '</strong> aún no está registrado en tu cuenta.</span>' +
-        '<button type="button" id="btn-abrir-registro-equipo" class="btn btn-primary btn-sm">Registrar equipo</button>' +
-        '</div></div>' +
-        (v.registroEquipo.abierto
-          ? '<div id="venta-registro-equipo-box" class="inline-register-box">' +
-            '<h4>Registrar equipo <span class="mono">' + esc(serieActual) + '</span></h4>' +
-            '<div class="form-grid">' +
-            '<div class="field"><label for="reg-equipo-familia">Categoría del equipo</label><select id="reg-equipo-familia">' +
-            familiasActivas.map(function (f) {
-              return '<option value="' + esc(f.cod_familia) + '"' + (v.registroEquipo.cod_familia === f.cod_familia ? ' selected' : '') + '>' + esc(f.nom_familia) + '</option>';
-            }).join("") +
-            '</select></div>' +
-            '<div class="field"><label for="reg-equipo-modelo">Modelo / referencia (opcional)</label><input id="reg-equipo-modelo" type="text" placeholder="Ej. Laptop 15&quot; o Tablet" value="' + esc(v.registroEquipo.modelo) + '"></div>' +
-            '</div>' +
-            '<div class="btn-row" style="margin-top:10px">' +
-            '<button type="button" id="btn-guardar-equipo" class="btn btn-primary btn-sm">Guardar equipo</button>' +
-            '<button type="button" id="btn-cancelar-registro-equipo" class="btn btn-sm">Cancelar</button>' +
-            '</div></div>'
-          : '');
-    }
+      '</select>';
 
     var incompatibleHtml = v.servicioIncompatibleMsg
       ? '<div id="venta-servicio-incompatible" class="callout callout-warn" style="margin-top:10px;margin-bottom:0">' + esc(v.servicioIncompatibleMsg) + '</div>'
@@ -4113,9 +4162,9 @@
       '<option value="06"' + (v.tipo_doc === "06" ? " selected" : "") + '>RUC</option>' +
       '<option value="04"' + (v.tipo_doc === "04" ? " selected" : "") + '>Carné de extranjería</option>' +
       '</select></div>' +
-      '<div class="field"><label for="venta-cliente">Número de documento</label><input id="venta-cliente" class="mono" type="text" placeholder="' + esc(docPlaceholder) + '" value="' + esc(v.cod_cliente) + '"></div>' +
-      '<div class="field"><label for="venta-fecha">Fecha deseada</label><input id="venta-fecha" class="mono" type="text" maxlength="10" value="' + esc(formatDateDisplay(v.fecha_deseada)) + '"></div>' +
-      '<div class="field"><label for="venta-serie">Número de serie</label><input id="venta-serie" class="mono" type="text" list="venta-series-list" placeholder="Ej. CEL001 o LAP001" value="' + esc(v.nro_serie) + '">' + datalistHtml + '</div>' +
+      '<div class="field"><label for="venta-cliente">Número de documento</label><input id="venta-cliente" class="mono" type="text" inputmode="numeric" placeholder="' + esc(docPlaceholder) + '" value="' + esc(v.cod_cliente) + '"><div id="venta-doc-error" class="subtle" style="color:#b91c1c;margin-top:2px">' + esc(docInlineErr || "") + '</div></div>' +
+      '<div class="field"><label for="venta-fecha">Fecha deseada</label><input id="venta-fecha" class="mono" type="date" min="' + esc(tomorrowIso) + '" value="' + esc(fechaIsoVal) + '"><div id="venta-fecha-error" class="subtle" style="color:#b91c1c;margin-top:2px">' + esc(fechaInlineErr) + '</div></div>' +
+      '<div class="field"><label for="venta-serie">Número de serie</label>' + serieSelectHtml + '</div>' +
       '<div class="field"><label>Categoría del equipo</label><div id="venta-familia-text" class="readonly-field-box' + (activoMatch ? '' : ' muted') + '">' + esc(categoriaDisplay) + '</div></div>' +
       '<div class="field"><label for="venta-serv">Servicio</label><select id="venta-serv"' + (ventaServiciosFiltrados.length === 0 ? ' disabled' : '') + '>' +
       (ventaServiciosFiltrados.length > 0
@@ -4123,11 +4172,9 @@
           ventaServiciosFiltrados.map(function (s) {
             return '<option value="' + esc(s.cod_serv) + '"' + (v.cod_serv === s.cod_serv ? " selected" : "") + '>' + esc(s.desc_serv + " (" + formatMoney(s.tarifa) + ")") + '</option>';
           }).join("")
-        : '<option value="">Registra o elige un equipo primero</option>') +
+        : '<option value="">Elige un equipo primero</option>') +
       '</select></div>' +
       '</div>' +
-      chipsEquiposHtml +
-      registroNoticeHtml +
       incompatibleHtml +
       '<div class="btn-row" style="margin-top:12px">' +
       '<button type="button" id="btn-cotizar" class="btn btn-primary">Cotizar</button>' +
@@ -4178,7 +4225,7 @@
     var elServInit = document.getElementById("venta-serv");
     if (elTipoInit) elTipoInit.value = v.tipo_doc;
     if (elCliInit) elCliInit.value = v.cod_cliente;
-    if (elFechaInit) elFechaInit.value = formatDateDisplay(v.fecha_deseada);
+    if (elFechaInit) elFechaInit.value = fechaIsoVal;
     if (elSerieInit) elSerieInit.value = v.nro_serie;
     if (elServInit) elServInit.value = v.cod_serv;
 
@@ -4195,23 +4242,31 @@
       if (elServ) ui.venta.cod_serv = elServ.value;
     }
 
-    function applySeriesTransition(nextSerieRaw, preserveFocus, cursorPos) {
+    function updateDocFeedback() {
+      var errEl = document.getElementById("venta-doc-error");
+      if (!errEl) return;
+      var msg = ui.venta.cod_cliente ? validateVentaDocument(ui.venta.tipo_doc, ui.venta.cod_cliente) : "";
+      errEl.textContent = msg || "";
+    }
+
+    function updateFechaFeedback() {
+      var errEl = document.getElementById("venta-fecha-error");
+      if (!errEl) return;
+      var msg = validateFutureDateLima(ui.venta.fecha_deseada);
+      errEl.textContent = msg || "";
+    }
+
+    function applySeriesTransition(nextSerieRaw) {
       var prevFamilia = ui.venta.cod_familia;
-      var prevWasNew = esSerieNueva;
-      var prevWasForeign = esSerieAjena;
       var nextSerie = String(nextSerieRaw || "").trim().toUpperCase();
       ui.venta.nro_serie = nextSerie;
 
       var nextAsset = nextSerie
         ? ownAssets.find(function (a) { return String(a.nro_serie || "").toUpperCase() === nextSerie; })
         : null;
-      var nextAny = nextSerie ? findAnyAssetBySerial(state, nextSerie) : null;
-      var nextIsForeign = !!(nextAny && !nextAsset);
-      var nextIsNew = !!(nextSerie && !nextAsset && !nextIsForeign);
 
       if (nextAsset) {
         ui.venta.cod_familia = nextAsset.cod_familia;
-        ui.venta.registroEquipo.abierto = false;
         if (prevFamilia !== nextAsset.cod_familia) {
           var prevSrv = ui.venta.cod_serv ? getServiceByCode(state, ui.venta.cod_serv) : null;
           if (prevSrv && prevSrv.cod_familia !== nextAsset.cod_familia) {
@@ -4225,42 +4280,32 @@
         ui.venta.cod_familia = "";
         ui.venta.cod_serv = "";
         ui.venta.servicioIncompatibleMsg = "";
-        if (!nextIsNew) ui.venta.registroEquipo.abierto = false;
       }
 
       invalidateQuoteStrict();
-
-      var structuralChanged =
-        (nextAsset ? nextAsset.cod_familia : "") !== prevFamilia ||
-        nextIsNew !== prevWasNew ||
-        nextIsForeign !== prevWasForeign ||
-        (!!nextAsset) !== (!!activoMatch);
-
-      if (structuralChanged) {
-        renderVenta();
-        if (preserveFocus) {
-          var sInp = document.getElementById("venta-serie");
-          if (sInp && typeof sInp.focus === "function") {
-            sInp.focus();
-            if (typeof cursorPos === "number" && typeof sInp.setSelectionRange === "function") {
-              sInp.setSelectionRange(cursorPos, cursorPos);
-            }
-          }
-        }
-      }
+      renderVenta();
     }
 
     document.getElementById("venta-tipodoc").onchange = function () {
-      syncFieldsFromDom();
+      var elTipo = document.getElementById("venta-tipodoc");
+      ui.venta.tipo_doc = elTipo ? elTipo.value : "01";
+      ui.venta.cod_cliente = "";
       invalidateQuoteStrict();
       renderVenta();
     };
     document.getElementById("venta-cliente").oninput = function () {
       syncFieldsFromDom();
+      updateDocFeedback();
       invalidateQuoteStrict();
     };
     document.getElementById("venta-fecha").oninput = function () {
       syncFieldsFromDom();
+      updateFechaFeedback();
+      invalidateQuoteStrict();
+    };
+    document.getElementById("venta-fecha").onchange = function () {
+      syncFieldsFromDom();
+      updateFechaFeedback();
       invalidateQuoteStrict();
     };
     document.getElementById("venta-serv").onchange = function () {
@@ -4271,73 +4316,11 @@
       if (incEl && ui.venta.cod_serv) incEl.style.display = "none";
     };
 
-    var serieInputEl = document.getElementById("venta-serie");
-    serieInputEl.oninput = function (e) {
+    var serieSelectEl = document.getElementById("venta-serie");
+    serieSelectEl.onchange = function () {
       syncFieldsFromDom();
-      var pos = e && e.target ? e.target.selectionStart : null;
-      applySeriesTransition(serieInputEl.value, true, pos);
+      applySeriesTransition(serieSelectEl.value);
     };
-    serieInputEl.onchange = function () {
-      syncFieldsFromDom();
-      applySeriesTransition(serieInputEl.value, false, null);
-    };
-
-    var pickBtns = body.querySelectorAll(".btn-pick-serie");
-    for (var pb = 0; pb < pickBtns.length; pb++) {
-      pickBtns[pb].onclick = function () {
-        syncFieldsFromDom();
-        applySeriesTransition(this.getAttribute("data-serie"), false, null);
-        renderVenta();
-      };
-    }
-
-    var btnOpenReg = document.getElementById("btn-abrir-registro-equipo");
-    if (btnOpenReg) {
-      btnOpenReg.onclick = function () {
-        syncFieldsFromDom();
-        ui.venta.registroEquipo.abierto = true;
-        renderVenta();
-      };
-    }
-    var btnCancelReg = document.getElementById("btn-cancelar-registro-equipo");
-    if (btnCancelReg) {
-      btnCancelReg.onclick = function () {
-        ui.venta.registroEquipo.abierto = false;
-        renderVenta();
-      };
-    }
-    var btnSaveReg = document.getElementById("btn-guardar-equipo");
-    if (btnSaveReg) {
-      btnSaveReg.onclick = function () {
-        syncFieldsFromDom();
-        var elFam = document.getElementById("reg-equipo-familia");
-        var elMod = document.getElementById("reg-equipo-modelo");
-        var famVal = elFam ? elFam.value : ui.venta.registroEquipo.cod_familia;
-        var modVal = elMod ? elMod.value.trim() : "";
-        ui.venta.registroEquipo.cod_familia = famVal;
-        ui.venta.registroEquipo.modelo = modVal;
-
-        var regRes = registerClientAsset({
-          nro_serie: ui.venta.nro_serie,
-          cod_familia: famVal,
-          modelo: modVal,
-          tipo_doc: ownerTipo,
-          cod_cliente: ownerCli
-        });
-        if (!regRes.ok) {
-          showToast(regRes.error, "danger");
-          return;
-        }
-        ui.venta.registroEquipo.abierto = false;
-        ui.venta.registroEquipo.modelo = "";
-        ui.venta.cod_familia = regRes.activo.cod_familia;
-        ui.venta.cod_serv = "";
-        ui.venta.servicioIncompatibleMsg = "Equipo " + regRes.activo.nro_serie + " registrado en " + getFamilyName(state, regRes.activo.cod_familia) + ". Elige ahora el servicio para cotizar.";
-        invalidateQuoteStrict();
-        showToast("Equipo " + regRes.activo.nro_serie + " registrado con categoría " + getFamilyName(state, regRes.activo.cod_familia) + ".", "ok");
-        renderVenta();
-      };
-    }
 
     document.getElementById("btn-cotizar").onclick = function () {
       syncFieldsFromDom();
@@ -5679,6 +5662,8 @@
     toggleServiceStatus: toggleServiceStatus,
     runBatch: runBatch,
     getQuote: getQuote,
+    validateVentaDocument: validateVentaDocument,
+    validateFutureDateLima: validateFutureDateLima,
     registerClientAsset: registerClientAsset,
     reserveTicket: reserveTicket,
     confirmPayment: confirmPayment,

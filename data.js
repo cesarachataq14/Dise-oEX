@@ -2,6 +2,50 @@
   "use strict";
 
   /**
+   * Fecha actual en Lima (America/Lima, UTC-5) con desplazamiento en días.
+   */
+  function getLimaDateIso(offsetDays) {
+    var off = Number(offsetDays || 0);
+    var now = new Date();
+    var y = 0;
+    var m = 0;
+    var d = 0;
+    try {
+      if (typeof Intl !== "undefined" && Intl.DateTimeFormat) {
+        var parts = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "America/Lima",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit"
+        }).formatToParts(now);
+        for (var i = 0; i < parts.length; i++) {
+          if (parts[i].type === "year") y = parseInt(parts[i].value, 10);
+          else if (parts[i].type === "month") m = parseInt(parts[i].value, 10);
+          else if (parts[i].type === "day") d = parseInt(parts[i].value, 10);
+        }
+      }
+    } catch (e) {
+      y = 0;
+    }
+    if (!y || !m || !d) {
+      var ld = new Date(now.getTime() - 5 * 60 * 60 * 1000);
+      y = ld.getUTCFullYear();
+      m = ld.getUTCMonth() + 1;
+      d = ld.getUTCDate();
+    }
+    var target = new Date(Date.UTC(y, m - 1, d + off));
+    return (
+      String(target.getUTCFullYear()) + "-" +
+      String(target.getUTCMonth() + 1).padStart(2, "0") + "-" +
+      String(target.getUTCDate()).padStart(2, "0")
+    );
+  }
+
+  function getLimaDateYmd(offsetDays) {
+    return getLimaDateIso(offsetDays).replace(/-/g, "");
+  }
+
+  /**
    * Metadatos y puntos pendientes de confirmación con el diccionario de datos
    * y el diseño lógico del equipo (actualizado con Tablas (1) (1).pdf).
    */
@@ -2133,10 +2177,67 @@
     secuenciaVenta: 1
   };
 
-  function createInitialState() {
-    return JSON.parse(JSON.stringify(DEMO_SEED));
+  function buildFutureDemoEntries(fechaYmd) {
+    var specs = [
+      { cod_lote: "20260101", cod_ticket: "1000000201", cod_serv: "SRV001", cod_isla: "ISL1", cod_tecnico: "100001", hora_inicio: "0900", hora_fin: "1000", maq: "Estación térmica IR-200 / Cámara P-300" },
+      { cod_lote: "20260102", cod_ticket: "1000000202", cod_serv: "SRV002", cod_isla: "ISL1", ruta_islas: "ISL1 -> ISL3", cod_tecnico: "100002", hora_inicio: "1000", hora_fin: "1130", maq: "Estación MS-90 / Cámara P-300" },
+      { cod_lote: "20260103", cod_ticket: "1000000203", cod_serv: "SRV003", cod_isla: "ISL2", cod_tecnico: "100001", hora_inicio: "0800", hora_fin: "0845", maq: "Analizador AL-40 / Cámara P-300" },
+      { cod_lote: "20260104", cod_ticket: "1000000204", cod_serv: "SRVL01", cod_isla: "ISL2", cod_tecnico: "100003", hora_inicio: "1400", hora_fin: "1500", maq: "Estación térmica IR-200 / Kit ESD" },
+      { cod_lote: "20260105", cod_ticket: "1000000205", cod_serv: "SRVL03", cod_isla: "ISL1", cod_tecnico: "100003", hora_inicio: "1530", hora_fin: "1620", maq: "Kit ESD / Probador teclado laptop" }
+    ];
+    return {
+      lotes: specs.map(function (sp) {
+        return {
+          cod_lote: sp.cod_lote,
+          cod_serv: sp.cod_serv,
+          fecha: fechaYmd,
+          hora_inicio: sp.hora_inicio,
+          hora_fin: sp.hora_fin,
+          tot_prog: 1,
+          tot_res: 0,
+          tot_vend: 0,
+          tot_disp: 1,
+          tot_canc: 0,
+          tot_ejec: 0,
+          estado_lote: "A",
+          nota_lote: "Turno futuro habilitado desde mañana (hora de Lima) para pruebas de reserva.",
+          origen: "DEMO"
+        };
+      }),
+      tickets: specs.map(function (sp) {
+        var tk = {
+          cod_lote: sp.cod_lote,
+          cod_ticket: sp.cod_ticket,
+          cod_isla: sp.cod_isla,
+          cod_tecnico: sp.cod_tecnico,
+          fecha: fechaYmd,
+          hora_inicio: sp.hora_inicio,
+          hora_fin: sp.hora_fin,
+          tip_cola: "N",
+          estado_ticket: "D",
+          maquinaria_herramienta: sp.maq,
+          falla_adicional: null,
+          origen: "DEMO"
+        };
+        if (sp.ruta_islas) tk.ruta_islas = sp.ruta_islas;
+        return tk;
+      })
+    };
   }
 
+  function createInitialState() {
+    var base = JSON.parse(JSON.stringify(DEMO_SEED));
+    var tomorrowYmd = getLimaDateYmd(1);
+    var future = buildFutureDemoEntries(tomorrowYmd);
+    for (var i = 0; i < future.lotes.length; i++) base.MAESTRA_LOTE_TICKETS.push(future.lotes[i]);
+    for (var j = 0; j < future.tickets.length; j++) base.MAESTRA_TICKETS.push(future.tickets[j]);
+    base.secuenciaLote = Math.max(Number(base.secuenciaLote || 0), 20260106);
+    base.secuenciaTicket = Math.max(Number(base.secuenciaTicket || 0), 1000000206);
+    return base;
+  }
+
+  global.getLimaDateIso = getLimaDateIso;
+  global.getLimaDateYmd = getLimaDateYmd;
   global.DEMO_META = DEMO_META;
   global.DEMO_SEED = DEMO_SEED;
   global.createInitialState = createInitialState;
